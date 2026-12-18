@@ -27,7 +27,8 @@ void main() {
         currentReadingMinutes: 24,
         previousReadingMinutes: 20,
       ),
-      '🔥 You read 20% more this week and increased your average quiz score!',
+      '🔥 Tumaas nang 20% ang binasa mo ngayong linggo at gumanda ang '
+      'karaniwang iskor mo sa pagsusulit!',
     );
     expect(
       AnalyticsService.compareLastSevenDays(
@@ -37,7 +38,7 @@ void main() {
         previousAverage: 0,
         streak: 0,
       ),
-      contains('Complete a quiz'),
+      contains('Kumpletuhin ang pagsusulit'),
     );
   });
 

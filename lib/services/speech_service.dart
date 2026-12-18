@@ -18,17 +18,16 @@ class SpeechService {
       });
       if (accepted != true) {
         throw const SpeechException(
-          'The text-to-speech engine did not accept the word.',
+          'Hindi tinanggap ng makinang pambigkas ang salita.',
         );
       }
     } on PlatformException catch (error) {
       throw SpeechException(
-        error.message ??
-            'Text-to-speech is unavailable. Check your device speech settings.',
+        error.message ?? 'Hindi magamit ang makinang pambigkas. Suriin ang mga pagtatakda ng bigkas sa iyong aparato.',
       );
     } on MissingPluginException {
       throw const SpeechException(
-        'Text-to-speech is unavailable on this device.',
+        'Hindi magamit ang makinang pambigkas sa aparatong ito.',
       );
     }
   }
@@ -38,10 +37,10 @@ class SpeechService {
     try {
       await _channel.invokeMethod<void>('stop');
     } on PlatformException catch (error) {
-      throw SpeechException(error.message ?? 'Could not stop text-to-speech.');
+      throw SpeechException(error.message ?? 'Hindi mapahinto ang pagbikas.');
     } on MissingPluginException {
       throw const SpeechException(
-        'Text-to-speech is unavailable on this device.',
+        'Hindi magamit ang makinang pambigkas sa aparatong ito.',
       );
     }
   }

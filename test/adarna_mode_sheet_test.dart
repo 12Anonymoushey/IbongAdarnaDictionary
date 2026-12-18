@@ -19,11 +19,11 @@ void main() {
         home: Scaffold(appBar: DictionaryBar(), body: SizedBox.expand()),
       ),
     );
-    await tester.tap(find.bySemanticsLabel('Open Adarna Mode'));
+    await tester.tap(find.bySemanticsLabel('Buksan ang Paraan ng Adarna'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('Adarna Mode'), findsNWidgets(2));
+    expect(find.text('Paraan ng Adarna'), findsNWidgets(2));
     expect(find.byType(SwitchListTile), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

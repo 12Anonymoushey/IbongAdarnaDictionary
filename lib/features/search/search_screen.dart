@@ -1,14 +1,23 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../../app/themes/app_colors.dart';
 import '../../data/database_helper.dart';
 import '../growth/analytics_service.dart';
 import '../pilak/pilak_service.dart';
 import '../../services/app_feedback.dart';
+import '../../widgets/adarna_image_background.dart';
+import '../../widgets/frosted_glass.dart';
+import '../../widgets/frosted_dropdown_menu.dart';
+import '../../widgets/kabanata_card_border_painter.dart';
+import '../../widgets/staggered_card_entrance.dart';
 import 'word_card.dart';
-import 'word_detail_screen.dart';
 
 class SearchScreen extends StatefulWidget {
-  const SearchScreen({super.key});
+  const SearchScreen({super.key, this.initialQuery = ''});
+
+  final String initialQuery;
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
@@ -16,8 +25,10 @@ class SearchScreen extends StatefulWidget {
 
 class _SearchScreenState extends State<SearchScreen> {
   final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
   late Future<List<Map<String, Object?>>> _words;
   bool _advancedFiltersUnlocked = false;
+  bool _filtersVisible = false;
   bool _loadingFilters = false;
   bool _searching = false;
   String? _filterError;
@@ -26,17 +37,22 @@ class _SearchScreenState extends State<SearchScreen> {
   int? _selectedKabanata;
   String? _selectedPartOfSpeech;
   bool _adarnaWarningShown = false;
+  int _resultGeneration = 0;
 
   PilakService get _pilakService => PilakService.instance;
-  bool get _adarnaSearchLocked =>
-      _pilakService.adarnaModeEnabled && _pilakService.adarnaHearts == 0;
 
   @override
   void initState() {
     super.initState();
+    _searchController.text = widget.initialQuery;
     _words = DatabaseHelper.instance.getWords();
     _pilakService.addListener(_onPilakChanged);
     _loadAdvancedFilters();
+    if (widget.initialQuery.trim().isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _submitSearch(widget.initialQuery);
+      });
+    }
   }
 
   void _onPilakChanged() {
@@ -45,14 +61,17 @@ class _SearchScreenState extends State<SearchScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _pilakService.removeListener(_onPilakChanged);
     _searchController.dispose();
     super.dispose();
   }
 
-  void _search(String query, {bool allowLastHeartSearch = false}) {
-    if (_adarnaSearchLocked && !allowLastHeartSearch) return;
+  void _search(String query) {
+    _searchDebounce?.cancel();
+    _searchDebounce = null;
     setState(() {
+      _resultGeneration++;
       _words = DatabaseHelper.instance.getFilteredWords(
         query: query,
         kabanata: _selectedKabanata,
@@ -61,41 +80,36 @@ class _SearchScreenState extends State<SearchScreen> {
     });
   }
 
+  void _scheduleSearch(String query) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 250), () {
+      _searchDebounce = null;
+      if (mounted) _search(query);
+    });
+  }
+
   Future<void> _submitSearch(String query) async {
+    _searchDebounce?.cancel();
+    _searchDebounce = null;
     if (_searching) return;
     if (query.trim().isNotEmpty) {
       setState(() => _searching = true);
       try {
         final service = _pilakService;
         await service.initialize();
-        if (service.adarnaModeEnabled &&
-            !await service.consumeAdarnaSearchHeart()) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'Wala ka nang puso. Makakuha muna ng puso sa quiz.',
-                ),
-              ),
-            );
-          }
-          return;
-        }
         try {
           await AnalyticsService.instance.recordVocabularyInteraction(query);
         } catch (error) {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('Could not save search analytics: $error'),
-              ),
+              SnackBar(content: Text('Hindi naitala ang paghahanap: $error')),
             );
           }
         }
       } catch (error) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Could not search words: $error')),
+            SnackBar(content: Text('Hindi mahanap ang mga salita: $error')),
           );
         }
         return;
@@ -103,9 +117,7 @@ class _SearchScreenState extends State<SearchScreen> {
         if (mounted) setState(() => _searching = false);
       }
     }
-    if (mounted) {
-      _search(query, allowLastHeartSearch: query.trim().isNotEmpty);
-    }
+    if (mounted) _search(query);
   }
 
   Future<void> _loadAdvancedFilters() async {
@@ -119,12 +131,16 @@ class _SearchScreenState extends State<SearchScreen> {
       if (!mounted) return;
       setState(() {
         _advancedFiltersUnlocked = true;
+        _loadingFilters = false;
         _kabanataOptions = options['kabanata']!;
         _partOfSpeechOptions = options['part_of_speech']!;
+        _resultGeneration++;
         _words = DatabaseHelper.instance.getFilteredWords(
           query: _searchController.text,
         );
       });
+      await Future<void>.delayed(const Duration(milliseconds: 320));
+      if (mounted) setState(() => _filtersVisible = true);
     } catch (error) {
       if (mounted) setState(() => _filterError = '$error');
     } finally {
@@ -142,7 +158,7 @@ class _SearchScreenState extends State<SearchScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         AppFeedback.show(
-          'Adarna Mode is on: searching or opening a word uses one heart.',
+          'Nakaandar ang Paraan ng Adarna: isang puso ang gagamitin sa pagbubukas ng salita. Libre ang paghahanap.',
         );
       }
     });
@@ -150,28 +166,63 @@ class _SearchScreenState extends State<SearchScreen> {
 
   void _applyFilters() => _search(_searchController.text);
 
-  Future<void> _openWord(Map<String, Object?> word) async {
+  Widget _buildFilterDropdownField({
+    required String label,
+    required String value,
+  }) {
+    final theme = Theme.of(context);
+    return FrostedGoldSurface(
+      borderRadius: BorderRadius.circular(12),
+      child: SizedBox(
+        height: 52,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      label,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: AppColors.sapphire.withValues(alpha: 0.8),
+                      ),
+                    ),
+                    Text(
+                      value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: AppColors.sapphire,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.arrow_drop_down, color: AppColors.sapphire),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openWord(
+    Map<String, Object?> word,
+    VoidCallback openContainer,
+  ) async {
     try {
       final service = _pilakService;
       await service.initialize();
-      if (service.adarnaModeEnabled &&
-          !await service.consumeAdarnaSearchHeart()) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Wala ka nang puso. Makakuha muna ng puso sa quiz.',
-              ),
-            ),
-          );
-        }
-        return;
-      }
+      await service.spendAdarnaHeartForWord();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Could not open word: $error')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Hindi mabuksan ang salita: $error')),
+        );
       }
       return;
     }
@@ -183,173 +234,236 @@ class _SearchScreenState extends State<SearchScreen> {
       } catch (error) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Could not save search analytics: $error')),
+            SnackBar(content: Text('Hindi naitala ang paghahanap: $error')),
           );
         }
       }
     }
     if (!mounted) return;
-    await Navigator.push<void>(
-      context,
-      MaterialPageRoute<void>(
-        builder: (context) => WordDetailScreen(word: word),
-      ),
-    );
-    if (mounted) _search(_searchController.text);
+    openContainer();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Search words')),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-            child: TextField(
-              controller: _searchController,
-              onSubmitted: _submitSearch,
-              onChanged: (value) {
-                if (!_pilakService.adarnaModeEnabled) _search(value);
-              },
-              enabled: !_adarnaSearchLocked && !_searching,
-              autofocus: true,
-              textInputAction: TextInputAction.search,
-              decoration: InputDecoration(
-                hintText: _adarnaSearchLocked
-                    ? 'No hearts remaining — earn one in a quiz'
-                    : 'Search words or definitions',
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      tooltip: 'Search words',
-                      onPressed: _adarnaSearchLocked || _searching
-                          ? null
-                          : () => _submitSearch(_searchController.text),
-                      icon: _searching
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.arrow_forward),
+    return AdarnaImageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('Maghanap ng mga salita')),
+        body: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: Hero(
+                tag: 'tala_search_bar',
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: CustomPaint(
+                    foregroundPainter: KabanataCardBorderPainter(),
+                    child: FrostedGlassSearchField(
+                      child: TextField(
+                        controller: _searchController,
+                        onSubmitted: _submitSearch,
+                        onChanged: _scheduleSearch,
+                        enabled: !_searching,
+                        autofocus: true,
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          hint: RotatingSearchHint(
+                            controller: _searchController,
+                          ),
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: AnimatedSearchTrailingIcon(
+                            controller: _searchController,
+                            isLoading: _searching,
+                            enabled: true,
+                            onSearch: () =>
+                                _submitSearch(_searchController.text),
+                            onClear: () => _search(''),
+                          ),
+                          border: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          filled: false,
+                          fillColor: Colors.transparent,
+                        ),
+                      ),
                     ),
-                    IconButton(
-                      tooltip: 'Clear search',
-                      onPressed: () {
-                        _searchController.clear();
-                        _search('');
-                      },
-                      icon: const Icon(Icons.close),
-                    ),
-                  ],
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
+                  ),
                 ),
               ),
             ),
-          ),
-          if (_adarnaSearchLocked)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text(
-                'Wala ka nang puso. Makakuha muna ng puso sa quiz bago maghanap.',
-              ),
-            ),
-          if (_loadingFilters)
-            const LinearProgressIndicator(minHeight: 2)
-          else if (_filterError != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                'Could not load word filters: $_filterError',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            )
-          else if (_advancedFiltersUnlocked)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Column(
-                children: [
-                  DropdownButtonFormField<int?>(
-                    initialValue: _selectedKabanata,
-                    decoration: const InputDecoration(
-                      labelText: 'Kabanata',
-                      isDense: true,
-                    ),
-                    items: [
-                      const DropdownMenuItem<int?>(
-                        value: null,
-                        child: Text('Lahat ng kabanata'),
+            if (_loadingFilters)
+              const LinearProgressIndicator(minHeight: 2)
+            else if (_filterError != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: FrostedGoldSurface(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(
+                      'Hindi mabuksan ang mga pansala ng salita: $_filterError',
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
                       ),
-                      for (final option in _kabanataOptions)
-                        DropdownMenuItem<int?>(
-                          value: option as int,
-                          child: Text('Kabanata $option'),
-                        ),
-                    ],
-                    onChanged: (value) {
-                      _selectedKabanata = value;
-                      _applyFilters();
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  DropdownButtonFormField<String?>(
-                    initialValue: _selectedPartOfSpeech,
-                    decoration: const InputDecoration(
-                      labelText: 'Bahagi ng pananalita',
-                      isDense: true,
                     ),
-                    items: [
-                      const DropdownMenuItem<String?>(
-                        value: null,
-                        child: Text('Lahat ng bahagi ng pananalita'),
-                      ),
-                      for (final option in _partOfSpeechOptions)
-                        DropdownMenuItem<String?>(
-                          value: option as String,
-                          child: Text(option),
-                        ),
-                    ],
-                    onChanged: (value) {
-                      _selectedPartOfSpeech = value;
-                      _applyFilters();
-                    },
                   ),
-                ],
+                ),
+              )
+            else if (_advancedFiltersUnlocked)
+              IgnorePointer(
+                ignoring: !_filtersVisible,
+                child: AnimatedSlide(
+                  offset: _filtersVisible ? Offset.zero : const Offset(0, 0.08),
+                  duration: const Duration(milliseconds: 420),
+                  curve: Curves.easeOutCubic,
+                  child: AnimatedOpacity(
+                    opacity: _filtersVisible ? 1 : 0,
+                    duration: const Duration(milliseconds: 420),
+                    curve: Curves.easeOutCubic,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: Column(
+                        children: [
+                          FrostedDropdownMenu<int?>(
+                            options: [
+                              const FrostedDropdownOption<int?>(
+                                value: null,
+                                label: 'Lahat ng kabanata',
+                              ),
+                              for (final option in _kabanataOptions)
+                                FrostedDropdownOption<int?>(
+                                  value: option as int,
+                                  label: 'Kabanata $option',
+                                ),
+                            ],
+                            onSelected: (value) {
+                              _selectedKabanata = value;
+                              _applyFilters();
+                            },
+                            minWidth: 280,
+                            child: _buildFilterDropdownField(
+                              label: 'Kabanata',
+                              value: _selectedKabanata == null
+                                  ? 'Lahat ng kabanata'
+                                  : 'Kabanata $_selectedKabanata',
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          FrostedDropdownMenu<String?>(
+                            options: [
+                              const FrostedDropdownOption<String?>(
+                                value: null,
+                                label: 'Lahat ng bahagi ng pananalita',
+                              ),
+                              for (final option in _partOfSpeechOptions)
+                                FrostedDropdownOption<String?>(
+                                  value: option as String,
+                                  label: option,
+                                ),
+                            ],
+                            onSelected: (value) {
+                              _selectedPartOfSpeech = value;
+                              _applyFilters();
+                            },
+                            minWidth: 280,
+                            child: _buildFilterDropdownField(
+                              label: 'Bahagi ng pananalita',
+                              value:
+                                  _selectedPartOfSpeech ??
+                                  'Lahat ng bahagi ng pananalita',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               ),
-            ),
-          Expanded(
-            child: FutureBuilder<List<Map<String, Object?>>>(
-              future: _words,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return Center(
-                    child: Text('Could not load words: ${snapshot.error}'),
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 550),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, animation) {
+                  final curvedAnimation = CurvedAnimation(
+                    parent: animation,
+                    curve: Curves.easeOutCubic,
+                    reverseCurve: Curves.easeInCubic,
                   );
-                }
-                if (!snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final words = snapshot.data!;
-                if (words.isEmpty) {
-                  return const Center(child: Text('No matching words found.'));
-                }
-                return ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  itemCount: words.length,
-                  itemBuilder: (context, index) => WordCard(
-                    word: words[index],
-                    onTap: () => _openWord(words[index]),
-                  ),
-                );
-              },
+                  return FadeTransition(
+                    opacity: curvedAnimation,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.16),
+                        end: Offset.zero,
+                      ).animate(curvedAnimation),
+                      child: ScaleTransition(
+                        scale: Tween<double>(
+                          begin: 0.96,
+                          end: 1,
+                        ).animate(curvedAnimation),
+                        child: child,
+                      ),
+                    ),
+                  );
+                },
+                child: FutureBuilder<List<Map<String, Object?>>>(
+                  key: ValueKey<int>(_resultGeneration),
+                  future: _words,
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError) {
+                      return Center(
+                        child: FrostedGoldSurface(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Text(
+                              'Hindi mabuksan ang mga salita: ${snapshot.error}',
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                    if (!snapshot.hasData) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    final words = snapshot.data!;
+                    if (words.isEmpty) {
+                      return const Center(
+                        child: FrostedGoldSurface(
+                          child: Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Text('Walang nahanap na katugmang salita.'),
+                          ),
+                        ),
+                      );
+                    }
+                    return ListView.builder(
+                      key: ValueKey<int>(_resultGeneration),
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                      itemCount: words.length,
+                      itemBuilder: (context, index) {
+                        final word = words[index];
+                        final card = WordCard(
+                          word: word,
+                          onTap: (openContainer) =>
+                              _openWord(word, openContainer),
+                          onClosed: () => _search(_searchController.text),
+                        );
+                        if (index >= 6) return card;
+                        return StaggeredCardEntrance(
+                          key: ValueKey<Object?>(
+                            '$_resultGeneration-${word['id']}',
+                          ),
+                          index: index,
+                          child: card,
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

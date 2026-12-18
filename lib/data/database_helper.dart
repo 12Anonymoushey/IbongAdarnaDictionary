@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
@@ -18,6 +19,27 @@ class DatabaseHelper {
   Future<Database> get database => _databaseFuture ??= _openDatabase();
 
   Future<Database> _openDatabase() async {
+    if (kIsWeb) {
+      if (!await databaseFactory.databaseExists(_databaseName)) {
+        final bundledDatabase = await rootBundle.load('assets/dictionary.db');
+        await databaseFactory.writeDatabaseBytes(
+          _databaseName,
+          bundledDatabase.buffer.asUint8List(
+            bundledDatabase.offsetInBytes,
+            bundledDatabase.lengthInBytes,
+          ),
+        );
+      }
+
+      return openDatabase(
+        _databaseName,
+        version: _databaseVersion,
+        onCreate: (db, version) => _createSchema(db),
+        onUpgrade: (db, oldVersion, newVersion) => _ensureSchema(db),
+        onOpen: _ensureSchema,
+      );
+    }
+
     final directory = await getApplicationDocumentsDirectory();
     final databasePath = join(directory.path, _databaseName);
     final databaseFile = File(databasePath);
@@ -66,6 +88,9 @@ class DatabaseHelper {
         date TEXT NOT NULL,
         details TEXT NOT NULL DEFAULT '',
         max_score INTEGER NOT NULL DEFAULT 100,
+        is_quiz INTEGER NOT NULL DEFAULT 0,
+        is_first_try INTEGER NOT NULL DEFAULT 0,
+        quiz_origin TEXT NOT NULL DEFAULT 'user',
         created_at TEXT,
         updated_at TEXT
       )
@@ -116,6 +141,9 @@ class DatabaseHelper {
         date TEXT NOT NULL,
         details TEXT NOT NULL DEFAULT '',
         max_score INTEGER NOT NULL DEFAULT 100,
+        is_quiz INTEGER NOT NULL DEFAULT 0,
+        is_first_try INTEGER NOT NULL DEFAULT 0,
+        quiz_origin TEXT NOT NULL DEFAULT 'user',
         created_at TEXT,
         updated_at TEXT
       )
@@ -125,15 +153,40 @@ class DatabaseHelper {
     final additions = <String, String>{
       'details': "TEXT NOT NULL DEFAULT ''",
       'max_score': 'INTEGER NOT NULL DEFAULT 100',
+      'is_quiz': 'INTEGER NOT NULL DEFAULT 0',
+      'is_first_try': 'INTEGER NOT NULL DEFAULT 0',
+      'quiz_origin': "TEXT NOT NULL DEFAULT 'user'",
       'created_at': 'TEXT',
       'updated_at': 'TEXT',
     };
+    var needsQuizBackfill = false;
     for (final entry in additions.entries) {
       if (!existingColumns.contains(entry.key)) {
         await db.execute(
           'ALTER TABLE activities ADD COLUMN ${entry.key} ${entry.value}',
         );
+        if (entry.key == 'is_quiz' || entry.key == 'is_first_try') {
+          needsQuizBackfill = true;
+        }
       }
+    }
+    if (needsQuizBackfill) {
+      await db.execute('''UPDATE activities SET is_quiz = 1
+           WHERE details LIKE '%"quizMode"%' ''');
+      final firstQuizRows = await db.rawQuery('''SELECT MIN(id) AS first_id
+           FROM activities
+           WHERE is_quiz = 1
+           GROUP BY type''');
+      final batch = db.batch();
+      for (final row in firstQuizRows) {
+        batch.update(
+          'activities',
+          {'is_first_try': 1},
+          where: 'id = ?',
+          whereArgs: [row['first_id']],
+        );
+      }
+      await batch.commit(noResult: true);
     }
     await _createSupportingTables(db);
   }
@@ -156,6 +209,12 @@ class DatabaseHelper {
       )
     ''');
     await db.execute('''
+      CREATE TABLE IF NOT EXISTS word_discoveries (
+        term TEXT PRIMARY KEY,
+        discovered_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
       CREATE TABLE IF NOT EXISTS app_settings (
         setting_key TEXT PRIMARY KEY,
         setting_value TEXT NOT NULL
@@ -169,7 +228,20 @@ class DatabaseHelper {
         source TEXT NOT NULL,
         kabanata_number INTEGER,
         questions TEXT NOT NULL,
+        quiz_origin TEXT NOT NULL DEFAULT 'user',
         created_at TEXT NOT NULL
+      )
+    ''');
+    final draftColumns = await db.rawQuery('PRAGMA table_info(quiz_drafts)');
+    if (!draftColumns.any((column) => column['name'] == 'quiz_origin')) {
+      await db.execute(
+        "ALTER TABLE quiz_drafts ADD COLUMN quiz_origin TEXT NOT NULL DEFAULT 'user'",
+      );
+    }
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS quiz_pilak_locks (
+        quiz_name TEXT PRIMARY KEY,
+        locked_at TEXT NOT NULL
       )
     ''');
     final batch = db.batch();
@@ -178,6 +250,12 @@ class DatabaseHelper {
         'reward_definitions',
         reward,
         conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+      batch.update(
+        'reward_definitions',
+        reward,
+        where: 'id = ?',
+        whereArgs: [reward['id']],
       );
     }
     batch.insert('app_settings', {
@@ -206,21 +284,37 @@ class DatabaseHelper {
     }
 
     final bundledBytes = await rootBundle.load('assets/dictionary.db');
-    final temporaryDirectory = await getTemporaryDirectory();
-    final bundledFile = File(
-      join(temporaryDirectory.path, 'dictionary_seed_sync.db'),
-    );
-    await bundledFile.writeAsBytes(
-      bundledBytes.buffer.asUint8List(
-        bundledBytes.offsetInBytes,
-        bundledBytes.lengthInBytes,
-      ),
-      flush: true,
-    );
+    final seedPath = 'dictionary_seed_sync_$_bundledWordsVersion.db';
+    File? bundledFile;
+    if (kIsWeb) {
+      if (await databaseFactory.databaseExists(seedPath)) {
+        await databaseFactory.deleteDatabase(seedPath);
+      }
+      await databaseFactory.writeDatabaseBytes(
+        seedPath,
+        bundledBytes.buffer.asUint8List(
+          bundledBytes.offsetInBytes,
+          bundledBytes.lengthInBytes,
+        ),
+      );
+    } else {
+      final temporaryDirectory = await getTemporaryDirectory();
+      bundledFile = File(join(temporaryDirectory.path, seedPath));
+      await bundledFile.writeAsBytes(
+        bundledBytes.buffer.asUint8List(
+          bundledBytes.offsetInBytes,
+          bundledBytes.lengthInBytes,
+        ),
+        flush: true,
+      );
+    }
 
     Database? bundledDatabase;
     try {
-      bundledDatabase = await openDatabase(bundledFile.path, readOnly: true);
+      bundledDatabase = await openDatabase(
+        bundledFile?.path ?? seedPath,
+        readOnly: true,
+      );
       final bundledColumns = (await bundledDatabase.rawQuery(
         'PRAGMA table_info(words)',
       )).map((row) => row['name'] as String).toSet();
@@ -301,7 +395,13 @@ class DatabaseHelper {
       });
     } finally {
       await bundledDatabase?.close();
-      if (await bundledFile.exists()) await bundledFile.delete();
+      if (kIsWeb) {
+        if (await databaseFactory.databaseExists(seedPath)) {
+          await databaseFactory.deleteDatabase(seedPath);
+        }
+      } else if (await bundledFile!.exists()) {
+        await bundledFile.delete();
+      }
     }
   }
 
@@ -310,39 +410,167 @@ class DatabaseHelper {
 
   static const List<Map<String, Object>> _rewardDefinitions = [
     {
+      'id': 'streak_1',
+      'title': 'Unang Alab',
+      'description': 'Buksan ang TalaAdarna sa isang araw.',
+      'metric': 'streak',
+      'threshold': 1,
+    },
+    {
       'id': 'streak_3',
-      'title': 'Three-day Streak',
-      'description': 'Study on three consecutive days.',
+      'title': 'Tatlong Araw na Tuluy-tuloy',
+      'description': 'Buksan ang TalaAdarna nang tatlong araw na magkakasunod.',
       'metric': 'streak',
       'threshold': 3,
     },
     {
       'id': 'streak_7',
-      'title': 'Weekly Scholar',
-      'description': 'Study on seven consecutive days.',
+      'title': 'Iskolar ng Sanlinggo',
+      'description': 'Buksan ang TalaAdarna nang pitong araw na magkakasunod.',
       'metric': 'streak',
       'threshold': 7,
     },
     {
+      'id': 'streak_14',
+      'title': 'Apoy na Matatag',
+      'description': 'Buksan ang TalaAdarna nang 14 na araw na magkakasunod.',
+      'metric': 'streak',
+      'threshold': 14,
+    },
+    {
       'id': 'streak_30',
-      'title': 'Adarna Scholar',
-      'description': 'Study on thirty consecutive days.',
+      'title': 'Iskolar ng Adarna',
+      'description': 'Buksan ang TalaAdarna nang 30 araw na magkakasunod.',
       'metric': 'streak',
       'threshold': 30,
     },
     {
+      'id': 'streak_60',
+      'title': 'Alab ng Dalawang Buwan',
+      'description': 'Buksan ang TalaAdarna nang 60 araw na magkakasunod.',
+      'metric': 'streak',
+      'threshold': 60,
+    },
+    {
+      'id': 'streak_100',
+      'title': 'Apoy na Di-mapaparam',
+      'description': 'Buksan ang TalaAdarna nang 100 araw na magkakasunod.',
+      'metric': 'streak',
+      'threshold': 100,
+    },
+    {
+      'id': 'saved_words_1',
+      'title': 'Unang Salita',
+      'description': 'Mag-ipon ng unang salita sa iyong talaan.',
+      'metric': 'saved_words',
+      'threshold': 1,
+    },
+    {
+      'id': 'saved_words_10',
+      'title': 'Tagapagtipon ng Salita',
+      'description': 'Mag-ipon ng 10 salita sa iyong talaan.',
+      'metric': 'saved_words',
+      'threshold': 10,
+    },
+    {
+      'id': 'saved_words_50',
+      'title': 'Baul ng mga Salita',
+      'description': 'Mag-ipon ng 50 salita sa iyong talaan.',
+      'metric': 'saved_words',
+      'threshold': 50,
+    },
+    {
+      'id': 'saved_words_100',
+      'title': 'Bantay ng Bokabularyo',
+      'description': 'Mag-ipon ng 100 salita sa iyong talaan.',
+      'metric': 'saved_words',
+      'threshold': 100,
+    },
+    {
+      'id': 'discovered_words_25',
+      'title': 'Manlalakbay ng mga Salita',
+      'description': 'Buksan ang detalye ng 25 natatanging salita.',
+      'metric': 'discovered_words',
+      'threshold': 25,
+    },
+    {
+      'id': 'discovered_words_100',
+      'title': 'Dalubhasa sa Pagtuklas',
+      'description': 'Buksan ang detalye ng 100 natatanging salita.',
+      'metric': 'discovered_words',
+      'threshold': 100,
+    },
+    {
+      'id': 'quizzes_1',
+      'title': 'Unang Pagsubok',
+      'description': 'Kumpletuhin ang unang pagsusulit.',
+      'metric': 'quiz_count',
+      'threshold': 1,
+    },
+    {
+      'id': 'quizzes_10',
+      'title': 'Masigasig na Iskolar',
+      'description': 'Kumpletuhin ang 10 pagsusulit.',
+      'metric': 'quiz_count',
+      'threshold': 10,
+    },
+    {
+      'id': 'quizzes_50',
+      'title': 'Dalubhasa sa Pagsusulit',
+      'description': 'Kumpletuhin ang 50 pagsusulit.',
+      'metric': 'quiz_count',
+      'threshold': 50,
+    },
+    {
+      'id': 'perfect_first_try_1',
+      'title': 'Perpektong Unang Sagot',
+      'description':
+          'Makakuha ng perpektong iskor sa unang pagsubok sa isang pagsusulit.',
+      'metric': 'perfect_first_try',
+      'threshold': 1,
+    },
+    {
+      'id': 'reading_30',
+      'title': 'Matiyagang Mambabasa',
+      'description':
+          'Magbasa ng mga detalye ng salita nang 30 minuto sa kabuuan.',
+      'metric': 'reading_minutes',
+      'threshold': 30,
+    },
+    {
+      'id': 'reading_300',
+      'title': 'Tagapag-ingat ng mga Salita',
+      'description': 'Magbasa ng mga detalye ng salita nang 5 oras sa kabuuan.',
+      'metric': 'reading_minutes',
+      'threshold': 300,
+    },
+    {
       'id': 'activities_10',
-      'title': 'Activity Explorer',
-      'description': 'Complete ten activities.',
+      'title': 'Masigasig sa mga Gawain',
+      'description': 'Kumpletuhin ang sampung gawain.',
       'metric': 'activity_count',
       'threshold': 10,
     },
     {
       'id': 'score_1000',
-      'title': 'Dedicated Learner',
-      'description': 'Earn 1,000 activity points.',
+      'title': 'Masikap na Mag-aaral',
+      'description': 'Makakuha ng 1,000 puntos sa mga gawain.',
       'metric': 'total_score',
       'threshold': 1000,
+    },
+    {
+      'id': 'score_5000',
+      'title': 'Iskolar na Masikap',
+      'description': 'Makakuha ng 5,000 puntos sa mga gawain.',
+      'metric': 'total_score',
+      'threshold': 5000,
+    },
+    {
+      'id': 'score_10000',
+      'title': 'Alamat ng mga Puntos',
+      'description': 'Makakuha ng 10,000 puntos sa mga gawain.',
+      'metric': 'total_score',
+      'threshold': 10000,
     },
   ];
 
@@ -475,12 +703,38 @@ class DatabaseHelper {
 
   Future<void> setWordSaved(int id, bool saved) async {
     final db = await database;
-    await db.update(
+    final updated = await db.update(
       'words',
       {'is_saved': saved ? 1 : 0},
       where: 'id = ?',
       whereArgs: [id],
     );
+    if (updated > 0) await _refreshRewards(db);
+  }
+
+  Future<bool> recordWordDiscovery(String term) async {
+    final normalizedTerm = _normalizeWordTerm(term);
+    if (normalizedTerm.isEmpty) {
+      throw ArgumentError.value(term, 'term', 'Hindi maaaring walang laman.');
+    }
+    final db = await database;
+    final isNew = await db.transaction<bool>((transaction) async {
+      final existing = await transaction.query(
+        'word_discoveries',
+        columns: ['term'],
+        where: 'term = ?',
+        whereArgs: [normalizedTerm],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) return false;
+      await transaction.insert('word_discoveries', {
+        'term': normalizedTerm,
+        'discovered_at': DateTime.now().toIso8601String(),
+      });
+      return true;
+    });
+    await _refreshRewards(db);
+    return isNew;
   }
 
   Future<List<Map<String, Object?>>> getSavedWords() async {
@@ -498,6 +752,9 @@ class DatabaseHelper {
     required int maxScore,
     required String details,
     DateTime? date,
+    bool isQuiz = false,
+    bool isFirstTry = false,
+    String quizOrigin = 'user',
   }) async {
     final db = await database;
     final now = DateTime.now();
@@ -507,6 +764,9 @@ class DatabaseHelper {
       'max_score': maxScore,
       'details': details.trim(),
       'date': (date ?? now).toIso8601String(),
+      'is_quiz': isQuiz ? 1 : 0,
+      'is_first_try': isFirstTry ? 1 : 0,
+      'quiz_origin': quizOrigin.trim(),
       'created_at': now.toIso8601String(),
       'updated_at': now.toIso8601String(),
     });
@@ -540,6 +800,51 @@ class DatabaseHelper {
     return result;
   }
 
+  Future<int> updateQuizActivity({
+    required int id,
+    required String type,
+    required String details,
+    String? newType,
+  }) async {
+    final db = await database;
+    final updatedType = newType?.trim() ?? type.trim();
+    final result = await db.transaction((transaction) async {
+      final result = await transaction.update(
+        'activities',
+        {
+          'type': updatedType,
+          'details': details.trim(),
+          'updated_at': DateTime.now().toIso8601String(),
+        },
+        where: 'id = ? AND type = ?',
+        whereArgs: [id, type.trim()],
+      );
+      if (result > 0) {
+        for (final quizName in {type.trim(), updatedType}) {
+          await transaction.insert('quiz_pilak_locks', {
+            'quiz_name': quizName,
+            'locked_at': DateTime.now().toIso8601String(),
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        }
+      }
+      return result;
+    });
+    if (result > 0) await _refreshRewards(db);
+    return result;
+  }
+
+  Future<bool> isQuizPilakLocked(String quizName) async {
+    final db = await database;
+    final rows = await db.query(
+      'quiz_pilak_locks',
+      columns: ['quiz_name'],
+      where: 'quiz_name = ?',
+      whereArgs: [quizName.trim()],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
   Future<int> deleteActivity(int id) async {
     final db = await database;
     final result = await db.delete(
@@ -560,11 +865,13 @@ class DatabaseHelper {
     final db = await database;
     final result = since == null
         ? await db.rawQuery(
-            'SELECT COUNT(*) AS count FROM activities WHERE type = ?',
+            'SELECT COUNT(*) AS count FROM activities '
+            'WHERE type = ? AND is_quiz = 1',
             [type],
           )
         : await db.rawQuery(
-            'SELECT COUNT(*) AS count FROM activities WHERE type = ? AND date >= ?',
+            'SELECT COUNT(*) AS count FROM activities '
+            'WHERE type = ? AND is_quiz = 1 AND date >= ?',
             [type, since.toIso8601String()],
           );
     return Sqflite.firstIntValue(result) ?? 0;
@@ -576,6 +883,7 @@ class DatabaseHelper {
     required String source,
     required String questions,
     int? kabanataNumber,
+    String quizOrigin = 'user',
   }) async {
     final db = await database;
     return db.insert('quiz_drafts', {
@@ -584,8 +892,23 @@ class DatabaseHelper {
       'source': source,
       'kabanata_number': kabanataNumber,
       'questions': questions,
+      'quiz_origin': quizOrigin.trim(),
       'created_at': DateTime.now().toIso8601String(),
     });
+  }
+
+  Future<int> updateQuizDraft({
+    required int id,
+    required String name,
+    required String questions,
+  }) async {
+    final db = await database;
+    return db.update(
+      'quiz_drafts',
+      {'name': name.trim(), 'questions': questions},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
   }
 
   Future<List<Map<String, Object?>>> getQuizDrafts() async {
@@ -642,15 +965,30 @@ class DatabaseHelper {
     };
   }
 
-  Future<List<Map<String, Object?>>> getRewards() async {
+  Future<List<Map<String, Object?>>> getRewards({
+    required int streakDays,
+    required int readingMinutes,
+  }) async {
     final db = await database;
-    await _refreshRewards(db);
-    return db.rawQuery('''
+    final values = await _refreshRewards(
+      db,
+      streakDays: streakDays,
+      readingMinutes: readingMinutes,
+    );
+    final rewards = await db.rawQuery('''
       SELECT reward_definitions.*, user_rewards.unlocked_at
       FROM reward_definitions
       LEFT JOIN user_rewards ON reward_definitions.id = user_rewards.reward_id
       ORDER BY reward_definitions.threshold
     ''');
+    return rewards
+        .map(
+          (reward) => <String, Object?>{
+            ...reward,
+            'current_value': values[reward['metric']] ?? 0,
+          },
+        )
+        .toList();
   }
 
   List<String> takeNewlyUnlockedRewards() {
@@ -659,12 +997,42 @@ class DatabaseHelper {
     return unlocked;
   }
 
-  Future<void> _refreshRewards(Database db) async {
+  Future<Map<String, int>> _refreshRewards(
+    Database db, {
+    int? streakDays,
+    int? readingMinutes,
+  }) async {
     final stats = await getGrowthStats();
+    final savedWordCount = Sqflite.firstIntValue(
+      await db.rawQuery(
+        'SELECT COUNT(*) AS count FROM words WHERE is_saved = 1',
+      ),
+    );
+    final discoveredWordCount = Sqflite.firstIntValue(
+      await db.rawQuery('SELECT COUNT(*) AS count FROM word_discoveries'),
+    );
+    final quizRows = await db.query(
+      'activities',
+      columns: ['score', 'max_score', 'is_first_try'],
+      where: 'is_quiz = 1',
+    );
+    final perfectFirstTryCount = quizRows
+        .where(
+          (quiz) =>
+              quiz['is_first_try'] == 1 &&
+              (quiz['max_score'] as int) > 0 &&
+              quiz['score'] == quiz['max_score'],
+        )
+        .length;
     final values = <String, int>{
-      'streak': stats['currentStreak'] as int,
+      'streak': streakDays ?? 0,
       'activity_count': stats['activityCount'] as int,
       'total_score': stats['earnedScore'] as int,
+      'saved_words': savedWordCount ?? 0,
+      'discovered_words': discoveredWordCount ?? 0,
+      'quiz_count': quizRows.length,
+      'perfect_first_try': perfectFirstTryCount,
+      'reading_minutes': readingMinutes ?? 0,
     };
     final definitions = await db.query('reward_definitions');
     final existingUnlocks = (await db.query('user_rewards'))
@@ -687,6 +1055,7 @@ class DatabaseHelper {
     }
     await batch.commit(noResult: true);
     _pendingRewardUnlocks.addAll(newlyUnlocked);
+    return values;
   }
 
   Future<bool> getSpeakWordOfDaySetting() async {

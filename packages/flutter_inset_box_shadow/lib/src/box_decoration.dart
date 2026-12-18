@@ -6,23 +6,15 @@ import './box_shadow.dart';
 
 class BoxDecoration extends painting.BoxDecoration {
   const BoxDecoration({
-    Color? color,
-    DecorationImage? image,
-    BoxBorder? border,
-    BorderRadiusGeometry? borderRadius,
+    super.color,
+    super.image,
+    super.border,
+    super.borderRadius,
     List<BoxShadow>? boxShadow,
-    Gradient? gradient,
-    BlendMode? backgroundBlendMode,
-    BoxShape shape = BoxShape.rectangle,
-  }) : super(
-          color: color,
-          border: border,
-          borderRadius: borderRadius,
-          boxShadow: boxShadow,
-          gradient: gradient,
-          backgroundBlendMode: backgroundBlendMode,
-          shape: shape,
-        );
+    super.gradient,
+    super.backgroundBlendMode,
+    super.shape = BoxShape.rectangle,
+  }) : super(boxShadow: boxShadow);
 
   /// Creates a copy of this object but with the given fields replaced with the
   /// new values.
@@ -56,7 +48,7 @@ class BoxDecoration extends painting.BoxDecoration {
   BoxDecoration scale(double factor) {
     return BoxDecoration(
       color: Color.lerp(null, color, factor),
-      image: image, // TODO(ianh): fade the image from transparent
+      image: image,
       border: BoxBorder.lerp(null, border, factor),
       borderRadius: BorderRadiusGeometry.lerp(null, borderRadius, factor),
       boxShadow: BoxShadow.lerpList(null, boxShadow as List<BoxShadow>, factor),
@@ -120,7 +112,7 @@ class BoxDecoration extends painting.BoxDecoration {
     }
     return BoxDecoration(
       color: Color.lerp(a.color, b.color, t),
-      image: t < 0.5 ? a.image : b.image, // TODO(ianh): cross-fade the image
+      image: t < 0.5 ? a.image : b.image,
       border: BoxBorder.lerp(a.border, b.border, t),
       borderRadius: BorderRadiusGeometry.lerp(
         a.borderRadius,

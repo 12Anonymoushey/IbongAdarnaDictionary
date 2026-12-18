@@ -7,21 +7,15 @@ import 'package:flutter/painting.dart' as painting;
 
 class BoxShadow extends painting.BoxShadow {
   const BoxShadow({
-    Color color = const Color(0xFF000000),
-    Offset offset = Offset.zero,
-    double blurRadius = 0.0,
-    double spreadRadius = 0.0,
-    BlurStyle blurStyle = BlurStyle.normal,
+    super.color = const Color(0xFF000000),
+    super.offset = Offset.zero,
+    super.blurRadius = 0.0,
+    super.spreadRadius = 0.0,
+    super.blurStyle = BlurStyle.normal,
     this.inset = false,
-  }) : super(
-          color: color,
-          offset: offset,
-          blurRadius: blurRadius,
-          spreadRadius: spreadRadius,
-          blurStyle: blurStyle,
-        );
+  });
 
-  /// Wether this shadow should be inset or not.
+  /// Whether this shadow should be inset or not.
   final bool inset;
 
   /// Returns a new box shadow with its offset, blurRadius, and spreadRadius scaled by the given factor.
@@ -40,7 +34,7 @@ class BoxShadow extends painting.BoxShadow {
   /// Linearly interpolate between two box shadows.
   ///
   /// If either box shadow is null, this function linearly interpolates from a
-  /// a box shadow that matches the other box shadow in color but has a zero
+  /// box shadow that matches the other box shadow in color but has a zero
   /// offset and a zero blurRadius.
   ///
   /// {@macro dart.ui.shadow.lerp}
@@ -55,8 +49,7 @@ class BoxShadow extends painting.BoxShadow {
       return a.scale(1.0 - t);
     }
 
-    final blurStyle =
-        a.blurStyle == BlurStyle.normal ? b.blurStyle : a.blurStyle;
+    final blurStyle = t < 0.5 ? a.blurStyle : b.blurStyle;
 
     if (a.inset != b.inset) {
       return BoxShadow(
@@ -121,7 +114,7 @@ class BoxShadow extends painting.BoxShadow {
 
   @override
   int get hashCode =>
-      hashValues(color, offset, blurRadius, spreadRadius, blurStyle, inset);
+      Object.hash(color, offset, blurRadius, spreadRadius, blurStyle, inset);
 
   @override
   String toString() =>
@@ -146,8 +139,8 @@ Offset lerpOffsetWithPivot(Offset? a, Offset? b, double t) {
 
 Color lerpColorWithPivot(Color? a, Color? b, double t) {
   if (t < 0.5) {
-    return Color.lerp(a, a?.withOpacity(0), t * 2)!;
+    return Color.lerp(a, a?.withValues(alpha: 0), t * 2)!;
   }
 
-  return Color.lerp(b?.withOpacity(0), b, (t - 0.5) * 2)!;
+  return Color.lerp(b?.withValues(alpha: 0), b, (t - 0.5) * 2)!;
 }

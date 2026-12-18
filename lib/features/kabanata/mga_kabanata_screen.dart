@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:animations/animations.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/themes/app_colors.dart';
@@ -5,8 +8,15 @@ import '../../data/database_helper.dart';
 import '../growth/analytics_service.dart';
 import '../pilak/pilak_service.dart';
 import '../search/word_card.dart';
-import '../search/word_detail_screen.dart';
 import '../../services/app_feedback.dart';
+import '../../widgets/adarna_image_background.dart';
+import '../../widgets/chapter_section_header.dart';
+import '../../widgets/frosted_glass.dart';
+import '../../widgets/kabanata_card_border_painter.dart';
+import '../../widgets/kabanata_card_content.dart';
+import '../../widgets/magnetic_sort_button.dart';
+import '../../widgets/press_scale.dart';
+import '../../widgets/staggered_card_entrance.dart';
 import 'kabanata_data.dart';
 
 class MgaKabanataScreen extends StatefulWidget {
@@ -17,10 +27,18 @@ class MgaKabanataScreen extends StatefulWidget {
 }
 
 class _MgaKabanataScreenState extends State<MgaKabanataScreen> {
+  final ScrollController _scrollController = ScrollController();
+
   @override
   void initState() {
     super.initState();
     _warnAboutAdarnaHearts();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
   }
 
   Future<void> _warnAboutAdarnaHearts() async {
@@ -29,7 +47,9 @@ class _MgaKabanataScreenState extends State<MgaKabanataScreen> {
       await service.initialize();
     } catch (error) {
       if (mounted) {
-        AppFeedback.show('Could not check Adarna hearts: $error');
+        AppFeedback.show(
+          'Hindi masuri ang mga puso ng Paraan ng Adarna: $error',
+        );
       }
       return;
     }
@@ -39,101 +59,98 @@ class _MgaKabanataScreenState extends State<MgaKabanataScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         AppFeedback.show(
-          'Adarna Mode is on: searching or opening a word in this chapter uses one heart.',
+          'Nakaandar ang Paraan ng Adarna: isang puso ang gagamitin sa pagbubukas ng salita. Libre ang paghahanap sa kabanatang ito.',
         );
       }
     });
   }
 
-  void _openKabanata(BuildContext context, Kabanata kabanata) {
-    Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (context) => KabanataWordsScreen(kabanata: kabanata),
+  Widget _buildChapterCard(Kabanata kabanata) {
+    return PressScale(
+      child: CustomPaint(
+        foregroundPainter: KabanataCardBorderPainter(),
+        child: Card(
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => _openChapter(kabanata),
+            child: KabanataCardContent(kabanata: kabanata),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openChapter(Kabanata kabanata) {
+    Navigator.push<void>(
+      context,
+      PageRouteBuilder<void>(
+        transitionDuration: const Duration(milliseconds: 380),
+        pageBuilder: (context, animation, secondaryAnimation) =>
+            KabanataWordsScreen(kabanata: kabanata),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+            FadeThroughTransition(
+              animation: animation,
+              secondaryAnimation: secondaryAnimation,
+              fillColor: Colors.transparent,
+              child: child,
+            ),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Stack(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
-          child: Text(
-            'Mga Kabanata',
-            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-              color: AppColors.sapphire,
-              fontWeight: FontWeight.bold,
+        Positioned.fill(
+          child: ClipRect(
+            child: const RepaintBoundary(
+              child: Image(
+                image: AssetImage('assets/images/adarna_bg.webp'),
+                fit: BoxFit.cover,
+                width: double.infinity,
+                height: double.infinity,
+                filterQuality: FilterQuality.low,
+              ),
             ),
           ),
         ),
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 16),
-          child: Text('Piliin ang kabanata upang makita ang mga salita nito.'),
-        ),
-        Expanded(
-          child: GridView.builder(
-            padding: const EdgeInsets.all(12),
-            itemCount: kabanataList.length,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-              childAspectRatio: 0.72,
+        CustomScrollView(
+          controller: _scrollController,
+          slivers: [
+            const SliverPersistentHeader(
+              pinned: true,
+              delegate: ChapterSectionHeaderDelegate(
+                title: 'Mga Kabanata',
+                subtitle:
+                    'Piliin ang kabanata upang makita ang mga salita nito.',
+              ),
             ),
-            itemBuilder: (context, index) {
-              final kabanata = kabanataList[index];
-              return Card(
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: () => _openKabanata(context, kabanata),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: Image.asset(
-                          kabanata.imagePath,
-                          fit: BoxFit.cover,
-                          errorBuilder: (context, error, stackTrace) =>
-                              const ColoredBox(
-                                color: Color(0xFFE5E7EB),
-                                child: Icon(Icons.menu_book_outlined, size: 48),
-                              ),
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'KABANATA ${kabanata.number}',
-                              style: const TextStyle(
-                                color: AppColors.crimson,
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              kabanata.title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: AppColors.sapphire,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+            SliverPadding(
+              padding: const EdgeInsets.all(12),
+              sliver: SliverGrid.builder(
+                itemCount: kabanataList.length,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 12,
+                  childAspectRatio: MediaQuery.sizeOf(context).width < 360
+                      ? 0.62
+                      : 0.66,
                 ),
-              );
-            },
-          ),
+                itemBuilder: (context, index) {
+                  final card = _buildChapterCard(kabanataList[index]);
+                  return index < 6
+                      ? StaggeredCardEntrance(
+                          key: ValueKey<int>(index),
+                          index: index,
+                          child: card,
+                        )
+                      : card;
+                },
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -141,9 +158,16 @@ class _MgaKabanataScreenState extends State<MgaKabanataScreen> {
 }
 
 class KabanataWordsScreen extends StatefulWidget {
-  const KabanataWordsScreen({super.key, required this.kabanata});
+  const KabanataWordsScreen({
+    super.key,
+    required this.kabanata,
+    this.fullScreenSearch = false,
+    this.initialQuery = '',
+  });
 
   final Kabanata kabanata;
+  final bool fullScreenSearch;
+  final String initialQuery;
 
   @override
   State<KabanataWordsScreen> createState() => _KabanataWordsScreenState();
@@ -151,18 +175,30 @@ class KabanataWordsScreen extends StatefulWidget {
 
 class _KabanataWordsScreenState extends State<KabanataWordsScreen> {
   final _searchController = TextEditingController();
+  Timer? _searchDebounce;
   late Future<List<Map<String, Object?>>> _words;
   bool _searching = false;
+  String _wordSortBy = 'term';
+  bool _wordSortAscending = true;
+  var _wordResultsGeneration = 0;
 
   PilakService get _pilakService => PilakService.instance;
-  bool get _adarnaSearchLocked =>
-      _pilakService.adarnaModeEnabled && _pilakService.adarnaHearts == 0;
+  String get _searchHeroTag => 'kabanata_search_${widget.kabanata.number}';
 
   @override
   void initState() {
     super.initState();
+    _searchController.text = widget.initialQuery;
     _pilakService.addListener(_onPilakChanged);
-    _words = DatabaseHelper.instance.getWordsByKabanata(widget.kabanata.number);
+    _words = DatabaseHelper.instance.getWordsByKabanata(
+      widget.kabanata.number,
+      widget.initialQuery,
+    );
+    if (widget.fullScreenSearch && widget.initialQuery.trim().isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _submitSearch(widget.initialQuery);
+      });
+    }
   }
 
   void _onPilakChanged() {
@@ -171,14 +207,17 @@ class _KabanataWordsScreenState extends State<KabanataWordsScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _pilakService.removeListener(_onPilakChanged);
     _searchController.dispose();
     super.dispose();
   }
 
-  void _search(String query, {bool allowLastHeartSearch = false}) {
-    if (_adarnaSearchLocked && !allowLastHeartSearch) return;
+  void _search(String query) {
+    _searchDebounce?.cancel();
+    _searchDebounce = null;
     setState(() {
+      _wordResultsGeneration++;
       _words = DatabaseHelper.instance.getWordsByKabanata(
         widget.kabanata.number,
         query,
@@ -186,34 +225,29 @@ class _KabanataWordsScreenState extends State<KabanataWordsScreen> {
     });
   }
 
+  void _scheduleSearch(String query) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 250), () {
+      _searchDebounce = null;
+      if (mounted) _search(query);
+    });
+  }
+
   Future<void> _submitSearch(String query) async {
+    _searchDebounce?.cancel();
+    _searchDebounce = null;
     if (_searching) return;
     if (query.trim().isNotEmpty) {
       setState(() => _searching = true);
       try {
         final service = _pilakService;
         await service.initialize();
-        if (service.adarnaModeEnabled &&
-            !await service.consumeAdarnaSearchHeart()) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'Wala ka nang puso. Makakuha muna ng puso sa quiz.',
-                ),
-              ),
-            );
-          }
-          return;
-        }
         try {
           await AnalyticsService.instance.recordVocabularyInteraction(query);
         } catch (error) {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('Hindi ma-save ang search analytics: $error'),
-              ),
+              SnackBar(content: Text('Hindi naitala ang paghahanap: $error')),
             );
           }
         }
@@ -228,28 +262,30 @@ class _KabanataWordsScreenState extends State<KabanataWordsScreen> {
         if (mounted) setState(() => _searching = false);
       }
     }
-    if (mounted) {
-      _search(query, allowLastHeartSearch: query.trim().isNotEmpty);
-    }
+    if (mounted) _search(query);
   }
 
-  Future<void> _openWord(Map<String, Object?> word) async {
+  void _openFullScreenSearch() {
+    Navigator.push<void>(
+      context,
+      MaterialPageRoute<void>(
+        builder: (context) => KabanataWordsScreen(
+          kabanata: widget.kabanata,
+          fullScreenSearch: true,
+          initialQuery: _searchController.text,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openWord(
+    Map<String, Object?> word,
+    VoidCallback openContainer,
+  ) async {
     try {
       final service = _pilakService;
       await service.initialize();
-      if (service.adarnaModeEnabled &&
-          !await service.consumeAdarnaSearchHeart()) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Wala ka nang puso. Makakuha muna ng puso sa quiz.',
-              ),
-            ),
-          );
-        }
-        return;
-      }
+      await service.spendAdarnaHeartForWord();
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -267,133 +303,242 @@ class _KabanataWordsScreenState extends State<KabanataWordsScreen> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Hindi ma-save ang search analytics: $error'),
+              content: Text('Hindi maitala ang datos ng paghahanap: $error'),
             ),
           );
         }
       }
     }
     if (!mounted) return;
-    await Navigator.push<void>(
-      context,
-      MaterialPageRoute<void>(
-        builder: (context) => WordDetailScreen(word: word),
-      ),
-    );
-    if (mounted) _search(_searchController.text);
+    openContainer();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text('Kabanata ${widget.kabanata.number}')),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  widget.kabanata.title,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    color: AppColors.sapphire,
-                    fontWeight: FontWeight.bold,
-                  ),
+    return AdarnaImageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          toolbarHeight: 140,
+          titleSpacing: 8,
+          centerTitle: false,
+          leading: FrostedGoldBackButton(
+            onPressed: () {
+              Navigator.maybePop(context);
+            },
+          ),
+          title: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Kabanata ${widget.kabanata.number}',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: AppColors.sapphire,
+                  fontWeight: FontWeight.w700,
                 ),
-                const SizedBox(height: 6),
-                Text(widget.kabanata.description),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _searchController,
-                  onSubmitted: _submitSearch,
-                  onChanged: (value) {
-                    if (!_pilakService.adarnaModeEnabled) _search(value);
-                  },
-                  enabled: !_adarnaSearchLocked && !_searching,
-                  textInputAction: TextInputAction.search,
-                  decoration: InputDecoration(
-                    hintText: _adarnaSearchLocked
-                        ? 'Wala nang puso — kumpletuhin ang quiz para makakuha'
-                        : 'Hanap ng salita sa kabanata',
-                    prefixIcon: const Icon(Icons.search),
-                    suffixIcon: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: 'Search words',
-                          onPressed: _adarnaSearchLocked || _searching
-                              ? null
-                              : () => _submitSearch(_searchController.text),
-                          icon: _searching
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                widget.kabanata.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  color: AppColors.sapphire,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                widget.kabanata.description,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: AppColors.sapphire, height: 1.35),
+              ),
+            ],
+          ),
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          surfaceTintColor: Colors.transparent,
+          flexibleSpace: const FrostedAppBarBackground(wavyBottomBorder: true),
+        ),
+        body: Column(
+          children: [
+            Padding(
+              padding: widget.fullScreenSearch
+                  ? const EdgeInsets.fromLTRB(16, 36, 16, 12)
+                  : const EdgeInsets.fromLTRB(16, 36, 16, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Hero(
+                          tag: _searchHeroTag,
+                          child: Material(
+                            type: MaterialType.transparency,
+                            child: CustomPaint(
+                              foregroundPainter: KabanataCardBorderPainter(),
+                              child: FrostedGlassSearchField(
+                                child: TextField(
+                                  controller: _searchController,
+                                  autofocus: widget.fullScreenSearch,
+                                  readOnly: !widget.fullScreenSearch,
+                                  onTap: widget.fullScreenSearch
+                                      ? null
+                                      : _openFullScreenSearch,
+                                  onSubmitted: widget.fullScreenSearch
+                                      ? _submitSearch
+                                      : (_) => _openFullScreenSearch(),
+                                  onChanged: _scheduleSearch,
+                                  enabled: !_searching,
+                                  textInputAction: TextInputAction.search,
+                                  decoration: InputDecoration(
+                                    hintText: 'Hanap ng salita sa kabanata',
+                                    prefixIcon: const Icon(Icons.search),
+                                    suffixIcon: AnimatedSearchTrailingIcon(
+                                      controller: _searchController,
+                                      isLoading: _searching,
+                                      enabled: true,
+                                      onSearch: widget.fullScreenSearch
+                                          ? () => _submitSearch(
+                                              _searchController.text,
+                                            )
+                                          : _openFullScreenSearch,
+                                      onClear: () => _search(''),
+                                    ),
+                                    border: InputBorder.none,
+                                    focusedBorder: InputBorder.none,
+                                    filled: false,
+                                    fillColor: Colors.transparent,
                                   ),
-                                )
-                              : const Icon(Icons.arrow_forward),
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
-                        IconButton(
-                          tooltip: 'Clear search',
-                          onPressed: () {
-                            _searchController.clear();
-                            _search('');
-                          },
-                          icon: const Icon(Icons.close),
+                      ),
+                      if (!widget.fullScreenSearch) ...[
+                        const SizedBox(width: 8),
+                        MagneticSortButton<String>(
+                          value: _wordSortBy,
+                          options: const [
+                            MagneticSortOption(
+                              value: 'term',
+                              label: 'Pangalan',
+                            ),
+                            MagneticSortOption(
+                              value: 'classification',
+                              label: 'Pangkat',
+                            ),
+                          ],
+                          onChanged: (value) =>
+                              setState(() => _wordSortBy = value),
+                          ascending: _wordSortAscending,
+                          onAscendingChanged: (value) =>
+                              setState(() => _wordSortAscending = value),
                         ),
                       ],
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
+                    ],
                   ),
-                ),
-              ],
-            ),
-          ),
-          if (_adarnaSearchLocked)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text(
-                'Wala ka nang puso. Makakuha muna ng puso sa quiz bago maghanap.',
+                ],
               ),
             ),
-          Expanded(
-            child: FutureBuilder<List<Map<String, Object?>>>(
-              future: _words,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return Center(
-                    child: Text(
-                      'Hindi ma-load ang mga salita: ${snapshot.error}',
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 550),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, animation) {
+                  final curvedAnimation = CurvedAnimation(
+                    parent: animation,
+                    curve: Curves.easeOutCubic,
+                    reverseCurve: Curves.easeInCubic,
+                  );
+                  return FadeTransition(
+                    opacity: curvedAnimation,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.16),
+                        end: Offset.zero,
+                      ).animate(curvedAnimation),
+                      child: ScaleTransition(
+                        scale: Tween<double>(
+                          begin: 0.96,
+                          end: 1,
+                        ).animate(curvedAnimation),
+                        child: child,
+                      ),
                     ),
                   );
-                }
-                if (!snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final words = snapshot.data!;
-                if (words.isEmpty) {
-                  return const Center(
-                    child: Text(
-                      'Wala pang salitang nakatala sa kabanatang ito.',
-                    ),
-                  );
-                }
-                return ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  itemCount: words.length,
-                  itemBuilder: (context, index) => WordCard(
-                    word: words[index],
-                    onTap: () => _openWord(words[index]),
-                  ),
-                );
-              },
+                },
+                child: FutureBuilder<List<Map<String, Object?>>>(
+                  key: ValueKey<int>(_wordResultsGeneration),
+                  future: _words,
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError) {
+                      return Center(
+                        child: Text(
+                          'Hindi mabuksan ang mga salita: ${snapshot.error}',
+                        ),
+                      );
+                    }
+                    if (!snapshot.hasData) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    final words = List<Map<String, Object?>>.of(snapshot.data!)
+                      ..sort((left, right) {
+                        final key = _wordSortBy == 'term'
+                            ? 'term'
+                            : 'part_of_speech';
+                        final comparison = (left[key] as String? ?? '')
+                            .toLowerCase()
+                            .compareTo(
+                              (right[key] as String? ?? '').toLowerCase(),
+                            );
+                        return _wordSortAscending ? comparison : -comparison;
+                      });
+                    if (words.isEmpty) {
+                      return const Center(
+                        child: FrostedGoldSurface(
+                          child: Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Text(
+                              'Wala pang salitang nakatala sa kabanatang ito.',
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                    return ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                      itemCount: words.length,
+                      itemBuilder: (context, index) {
+                        final card = WordCard(
+                          word: words[index],
+                          onTap: (openContainer) =>
+                              _openWord(words[index], openContainer),
+                          onClosed: () => _search(_searchController.text),
+                        );
+                        if (index >= 6) return card;
+                        return StaggeredCardEntrance(
+                          key: ValueKey<Object?>(
+                            '$_wordResultsGeneration-${words[index]['id']}',
+                          ),
+                          index: index,
+                          child: card,
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

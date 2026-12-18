@@ -8,7 +8,9 @@ import 'dart:ui' as ui;
 import 'package:path_drawing/path_drawing.dart';
 
 class AdarnaLoadingScreen extends StatefulWidget {
-  const AdarnaLoadingScreen({super.key});
+  const AdarnaLoadingScreen({super.key, this.animate = true});
+
+  final bool animate;
 
   @override
   State<AdarnaLoadingScreen> createState() => _AdarnaLoadingScreenState();
@@ -29,7 +31,12 @@ class _AdarnaLoadingScreenState extends State<AdarnaLoadingScreen>
     _ctrl = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 4),
-    )..repeat();
+    );
+    if (widget.animate) {
+      _ctrl.repeat();
+    } else {
+      _ctrl.value = 0.9;
+    }
 
     _stringDrawPhase = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(
@@ -71,8 +78,12 @@ class _AdarnaLoadingScreenState extends State<AdarnaLoadingScreen>
     return AnimatedBuilder(
       animation: _ctrl,
       builder: (context, child) {
-        final hoverOffset = math.sin(_hoverPhase.value * 3 * math.pi) * 15.0;
-        final flapTilt = math.cos(_wingFlapPhase.value * 3 * math.pi) * 0.08;
+        final hoverOffset = widget.animate
+            ? math.sin(_hoverPhase.value * 3 * math.pi) * 15.0
+            : 0.0;
+        final flapTilt = widget.animate
+            ? math.cos(_wingFlapPhase.value * 3 * math.pi) * 0.08
+            : 0.0;
 
         final currentOpacity = _ctrl.value > 0.9
             ? (1.0 - ((_ctrl.value - 0.9) * 10))
@@ -83,9 +94,9 @@ class _AdarnaLoadingScreenState extends State<AdarnaLoadingScreen>
             alignment: Alignment.center,
             transform: Matrix4.translationValues(
               0.0,
-              _ctrl.value > 0.4 ? hoverOffset : 0.0,
+              widget.animate && _ctrl.value > 0.4 ? hoverOffset : 0.0,
               0.0,
-            )..rotateZ(_ctrl.value > 0.4 ? flapTilt : 0.0),
+            )..rotateZ(widget.animate && _ctrl.value > 0.4 ? flapTilt : 0.0),
             child: SizedBox(
               width: 180,
               height: 180,

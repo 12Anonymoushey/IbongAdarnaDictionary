@@ -1,0 +1,4 @@
+name: flutter_inset_box_shadow
+dependencies:
+  flutter:
+    sdk: flutter

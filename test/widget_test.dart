@@ -9,7 +9,7 @@ void main() {
   ) async {
     await tester.pumpWidget(const IbongAdarnaApp());
 
-    expect(find.text('DICTIONARY'), findsOneWidget);
+    expect(find.text('TalaAdarna'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

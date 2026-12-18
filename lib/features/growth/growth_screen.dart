@@ -1,6 +1,9 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
+import '../../app/themes/app_colors.dart';
+import '../../widgets/frosted_glass.dart';
+import '../../widgets/pilak_icon.dart';
 import 'analytics_service.dart';
 
 class GrowthScreen extends StatefulWidget {
@@ -21,90 +24,153 @@ class _GrowthScreenState extends State<GrowthScreen> {
 
   void _reload() => _analytics = AnalyticsService.instance.load();
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Growth & Progress'),
-        centerTitle: true,
-        actions: [
-          IconButton(
-            tooltip: 'Refresh progress',
-            onPressed: () => setState(_reload),
-            icon: const Icon(Icons.refresh),
+  Future<void> _refresh() async {
+    setState(_reload);
+    try {
+      await _analytics;
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Hindi na-refresh ang pag-unlad: $error')),
+      );
+    }
+  }
+
+  Widget _buildMessageView(Widget message) {
+    return LayoutBuilder(
+      builder: (context, constraints) => ListView(
+        children: [
+          SizedBox(
+            height: constraints.maxHeight,
+            child: Center(child: message),
           ),
         ],
-      ),
-      body: FutureBuilder<GrowthAnalytics>(
-        future: _analytics,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Text('Could not load analytics: ${snapshot.error}'),
-              ),
-            );
-          }
-          if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final analytics = snapshot.data!;
-          return DefaultTabController(
-            length: 2,
-            child: Column(
-              children: [
-                _InferenceCard(text: analytics.generalInference),
-                const TabBar(
-                  tabs: [
-                    Tab(text: 'Quizzes'),
-                    Tab(text: 'Reading & Activity'),
-                  ],
-                ),
-                Expanded(
-                  child: TabBarView(
-                    children: [
-                      _QuizAnalytics(analytics: analytics),
-                      _ReadingAnalytics(analytics: analytics),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
       ),
     );
   }
-}
 
-class _InferenceCard extends StatelessWidget {
-  const _InferenceCard({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Card(
-    margin: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-    elevation: 2,
-    child: Padding(
-      padding: const EdgeInsets.all(14),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(Icons.insights, color: Theme.of(context).colorScheme.primary),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              text,
-              style: Theme.of(context).textTheme.bodyMedium
-                  ?.copyWith(fontWeight: FontWeight.w600),
-            ),
+  void _showGuidancePopup(String guidance) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Gabay sa pag-unlad'),
+        content: Text(guidance),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Isara'),
           ),
         ],
       ),
-    ),
-  );
+    );
+  }
+
+  Future<void> _showGrowthGuidance() async {
+    try {
+      final analytics = await _analytics;
+      if (mounted) _showGuidancePopup(analytics.generalInference);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Hindi mabuksan ang gabay sa pag-unlad: $error'),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+        title: const Text('Pag-unlad'),
+        centerTitle: true,
+        leading: IconButton(
+          tooltip: 'Gabay sa pag-unlad',
+          style: IconButton.styleFrom(
+            foregroundColor: const Color(0xFFFFF8E7),
+            backgroundColor: AppColors.sapphire.withValues(alpha: 0.72),
+            side: BorderSide(color: AppColors.gold.withValues(alpha: 0.8)),
+            shape: const CircleBorder(),
+          ),
+          onPressed: _showGrowthGuidance,
+          icon: const Icon(Icons.info_outline),
+        ),
+      ),
+      body: MagneticRefreshIndicator(
+        onRefresh: _refresh,
+        child: FutureBuilder<GrowthAnalytics>(
+          future: _analytics,
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return _buildMessageView(
+                Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Text(
+                    'Hindi mabuksan ang pagsusuri ng pag-unlad: ${snapshot.error}',
+                  ),
+                ),
+              );
+            }
+            if (!snapshot.hasData) {
+              return _buildMessageView(
+                const Center(child: CircularProgressIndicator()),
+              );
+            }
+            final analytics = snapshot.data!;
+            return DefaultTabController(
+              length: 2,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: AppColors.midnight.withValues(alpha: 0.62),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: AppColors.gold.withValues(alpha: 0.72),
+                        ),
+                      ),
+                      child: const TabBar(
+                        labelColor: Color(0xFFFFF8E7),
+                        unselectedLabelColor: Color(0xFFFFD978),
+                        labelPadding: EdgeInsets.symmetric(horizontal: 4),
+                        labelStyle: TextStyle(
+                          fontSize: 12,
+                          height: 1.1,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        unselectedLabelStyle: TextStyle(
+                          fontSize: 12,
+                          height: 1.1,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        indicatorColor: AppColors.gold,
+                        tabs: [
+                          Tab(text: 'Mga Pagsusulit'),
+                          Tab(text: 'Pagbasa at mga Gawain'),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: TabBarView(
+                      children: [
+                        _QuizAnalytics(analytics: analytics),
+                        _ReadingAnalytics(analytics: analytics),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
 }
 
 class _QuizAnalytics extends StatelessWidget {
@@ -127,19 +193,19 @@ class _QuizAnalytics extends StatelessWidget {
         _SummaryRow(
           items: [
             _SummaryData(
-              'Average score',
+              'Karaniwang iskor',
               '${(analytics.averageQuizScore * 100).round()}%',
-              Icons.track_changes,
+              const Icon(Icons.track_changes),
             ),
             _SummaryData(
-              'Quizzes',
+              'Mga pagsusulit',
               '${analytics.quizCount}',
-              Icons.quiz_outlined,
+              const Icon(Icons.quiz_outlined),
             ),
           ],
         ),
         _AnalyticsCard(
-          title: 'Recent performance',
+          title: 'Kamakailang pagganap',
           inference: analytics.quizInference,
           chart: LineChart(
             LineChartData(
@@ -177,8 +243,8 @@ class _QuizAnalytics extends StatelessWidget {
           ),
         ),
         _AnalyticsCard(
-          title: 'Kabanata mastery',
-          inference: 'Lower averages highlight chapters that may need review.',
+          title: 'Pagkadalubhasa sa kabanata',
+          inference: 'Itinatampok ng mabababang karaniwang iskor ang mga kabanatang dapat balikan.',
           chart: BarChart(
             BarChartData(
               maxY: 100,
@@ -210,16 +276,16 @@ class _QuizAnalytics extends StatelessWidget {
           ),
         ),
         _AnalyticsCard(
-          title: 'Accuracy ratio',
+          title: 'Katumpakan ng mga sagot',
           inference:
-              'Based on answers saved in completed quiz activity records.',
+              'Batay sa mga sagot na naitala sa natapos na mga pagsusulit.',
           chart: _AccuracyPie(analytics: analytics),
-          legend: const ['Correct', 'Incorrect'],
+          legend: const ['Tama', 'Mali'],
           colors: [primary, theme.colorScheme.error],
         ),
         _AnalyticsCard(
-          title: 'Pilak earned from quizzes',
-          inference: 'Compares recorded quiz rewards for the last two weeks.',
+          title: 'Pilak mula sa mga pagsusulit',
+          inference: 'Paghahambing ng mga gantimpalang nakuha sa nakaraang dalawang linggo.',
           chart: BarChart(
             BarChartData(
               maxY: maxPilak.toDouble(),
@@ -227,7 +293,7 @@ class _QuizAnalytics extends StatelessWidget {
               gridData: const FlGridData(show: true, drawVerticalLine: false),
               borderData: FlBorderData(show: false),
               titlesData: _axisTitles(
-                labels: const ['Last week', 'This week'],
+                labels: const ['Nakaraang linggo', 'Linggong ito'],
                 leftSuffix: '',
                 maxY: maxPilak.toDouble(),
               ),
@@ -247,12 +313,12 @@ class _QuizAnalytics extends StatelessWidget {
               ],
             ),
           ),
-          legend: const ['Quiz Pilak'],
+          legend: const ['Pilak sa pagsusulit'],
           colors: [primary],
         ),
         _AnalyticsCard(
-          title: 'Repeat-attempt Pilak decay',
-          inference: 'The quiz formula lowers rewards with each attempt; the fourth attempt yields zero.',
+          title: 'Pagbawas ng Pilak sa mga ulit na pagsagot',
+          inference: 'Binabawasan ng pormula ng pagsusulit ang gantimpala sa bawat ulit; wala nang makukuha sa ikaapat na pagsagot.',
           chart: LineChart(
             LineChartData(
               minX: 0,
@@ -262,7 +328,7 @@ class _QuizAnalytics extends StatelessWidget {
               gridData: const FlGridData(show: true, drawVerticalLine: false),
               borderData: FlBorderData(show: false),
               titlesData: _axisTitles(
-                labels: const ['1st', '2nd', '3rd', '4th+'],
+                labels: const ['Una', 'Ikalawa', 'Ikatlo', 'Ikaapat pataas'],
                 leftSuffix: '',
                 maxY: maxDecay,
               ),
@@ -283,7 +349,7 @@ class _QuizAnalytics extends StatelessWidget {
               ],
             ),
           ),
-          legend: const ['Average Pilak'],
+          legend: const ['Karaniwang Pilak'],
           colors: [secondary],
         ),
       ],
@@ -319,20 +385,20 @@ class _ReadingAnalytics extends StatelessWidget {
         _SummaryRow(
           items: [
             _SummaryData(
-              'Reading minutes',
+              'Minuto ng pagbabasa',
               '${analytics.totalReadingMinutes}',
-              Icons.menu_book_outlined,
+              const Icon(Icons.menu_book_outlined),
             ),
             _SummaryData(
-              'Pilak balance',
+              'Balanse ng Pilak',
               '${analytics.currentBalance}',
-              Icons.monetization_on_outlined,
+              const PilakIcon(),
             ),
           ],
         ),
         _AnalyticsCard(
-          title: 'Active reading time',
-          inference: analytics.hasReadingTimer ? analytics.readingInference : 'No active-reading timer is currently connected; the chart will fill when reading minutes are recorded.',
+          title: 'Oras ng aktuwal na pagbabasa',
+          inference: analytics.hasReadingTimer ? analytics.readingInference : 'Wala pang nakakabit na panukat ng oras sa pagbabasa; mapupunan ang tsart kapag naitala na ang mga minuto ng pagbabasa.',
           chart: LineChart(
             LineChartData(
               minX: 0,
@@ -343,7 +409,7 @@ class _ReadingAnalytics extends StatelessWidget {
               borderData: FlBorderData(show: false),
               titlesData: _axisTitles(
                 labels: labels,
-                leftSuffix: 'm',
+                leftSuffix: ' min',
                 maxY: maxMinutes,
               ),
               lineBarsData: [
@@ -367,11 +433,11 @@ class _ReadingAnalytics extends StatelessWidget {
               ],
             ),
           ),
-          legend: const ['Minutes'],
+          legend: const ['Mga minuto'],
           colors: [primary],
         ),
         _AnalyticsCard(
-          title: 'Vocabulary search volume',
+          title: 'Dami ng paghahanap ng mga salita',
           inference: analytics.readingInference,
           chart: BarChart(
             BarChartData(
@@ -401,19 +467,19 @@ class _ReadingAnalytics extends StatelessWidget {
               ],
             ),
           ),
-          legend: const ['Unique searched terms'],
+          legend: const ['Natatanging salitang hinanap'],
           colors: [primary],
         ),
         _AnalyticsCard(
-          title: 'Time distribution',
-          inference: 'Event-based estimate (dictionary searches, completed quizzes, purchases); elapsed time is not tracked for all sections.',
+          title: 'Paghahati ng oras',
+          inference: 'Tantiyang batay sa mga pangyayari (paghahanap sa talahuluganan, pagtatapos ng pagsusulit, at pagbili); hindi nasusukat ang tagal sa lahat ng bahagi.',
           chart: _DistributionPie(analytics: analytics),
-          legend: const ['Dictionary', 'Quizzes', 'Marketplace'],
+          legend: const ['Talahuluganan', 'Mga pagsusulit', 'Pamilihan'],
           colors: [primary, secondary, theme.colorScheme.tertiary],
         ),
         _AnalyticsCard(
-          title: 'Login streak history',
-          inference: 'Compare your current consecutive login streak with your all-time best.',
+          title: 'Kasaysayan ng sunod-sunod na pagpasok',
+          inference: 'Ihambing ang kasalukuyang sunod-sunod na pagpasok sa pinakamahaba mong naitala.',
           chart: BarChart(
             BarChartData(
               maxY: maxStreak * 1.15,
@@ -421,7 +487,7 @@ class _ReadingAnalytics extends StatelessWidget {
               gridData: const FlGridData(show: true, drawVerticalLine: false),
               borderData: FlBorderData(show: false),
               titlesData: _axisTitles(
-                labels: const ['Current', 'Longest'],
+                labels: const ['Kasalukuyan', 'Pinakamahaba'],
                 leftSuffix: '',
                 maxY: maxStreak * 1.15,
               ),
@@ -443,26 +509,29 @@ class _ReadingAnalytics extends StatelessWidget {
               ],
             ),
           ),
-          legend: const ['Current streak', 'Longest streak'],
+          legend: const [
+            'Kasalukuyang sunod-sunod',
+            'Pinakamahabang sunod-sunod',
+          ],
           colors: [primary, secondary],
         ),
         _SummaryRow(
           items: [
             _SummaryData(
-              'Current streak',
-              '${analytics.currentStreak} days',
-              Icons.local_fire_department,
+              'Kasalukuyang sunod-sunod',
+              '${analytics.currentStreak} araw',
+              const Icon(Icons.local_fire_department),
             ),
             _SummaryData(
-              'Longest streak',
-              '${analytics.longestStreak} days',
-              Icons.emoji_events_outlined,
+              'Pinakamahabang sunod-sunod',
+              '${analytics.longestStreak} araw',
+              const Icon(Icons.emoji_events_outlined),
             ),
           ],
         ),
         _AnalyticsCard(
-          title: 'Total Pilak accumulation',
-          inference: 'Balance history is recorded from new Pilak transactions onward; older transactions cannot be reconstructed.',
+          title: 'Kabuuang naipong Pilak',
+          inference: 'Naitatala ang kasaysayan ng balanse mula sa mga bagong galaw ng Pilak; hindi na mabubuo muli ang mga naunang galaw.',
           chart: LineChart(
             LineChartData(
               minX: 0,
@@ -502,7 +571,7 @@ class _ReadingAnalytics extends StatelessWidget {
               ],
             ),
           ),
-          legend: const ['Pilak balance'],
+          legend: const ['Balanse ng Pilak'],
           colors: [secondary],
         ),
       ],
@@ -529,7 +598,10 @@ class _AnalyticsCard extends StatelessWidget {
   Widget build(BuildContext context) => Card(
     elevation: 2,
     margin: const EdgeInsets.only(bottom: 12),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
+      side: const BorderSide(color: AppColors.gold, width: 1.5),
+    ),
     child: Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -567,7 +639,7 @@ class _SummaryData {
 
   final String title;
   final String value;
-  final IconData icon;
+  final Widget icon;
 }
 
 class _SummaryRow extends StatelessWidget {
@@ -585,14 +657,20 @@ class _SummaryRow extends StatelessWidget {
           Expanded(
             child: Card(
               margin: EdgeInsets.zero,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: const BorderSide(color: AppColors.gold, width: 1.5),
+              ),
               child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      items[index].icon,
-                      color: Theme.of(context).colorScheme.secondary,
+                    IconTheme.merge(
+                      data: IconThemeData(
+                        color: Theme.of(context).colorScheme.secondary,
+                      ),
+                      child: items[index].icon,
                     ),
                     const SizedBox(height: 8),
                     Text(
@@ -659,10 +737,13 @@ class _AccuracyPie extends StatelessWidget {
           ),
         ),
         if (total == 0)
-          const Text('No quiz data', textAlign: TextAlign.center)
+          const Text(
+            'Wala pang datos ng pagsusulit',
+            textAlign: TextAlign.center,
+          )
         else
           Text(
-            '$correctAnswersLabel\nanswers',
+            '$correctAnswersLabel\nmga sagot',
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodySmall,
           ),
@@ -716,7 +797,7 @@ class _DistributionPie extends StatelessWidget {
                   ],
           ),
         ),
-        if (total == 0) const Text('No activity yet'),
+        if (total == 0) const Text('Wala pang nagagawang gawain'),
       ],
     );
   }

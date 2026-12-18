@@ -83,7 +83,9 @@ class AnalyticsService {
       return parsed == null || parsed.isBefore(cutoff);
     });
     if (!await preferences.setString(_searchHistoryKey, jsonEncode(history))) {
-      throw StateError('Could not save dictionary search analytics.');
+      throw StateError(
+        'Hindi maitala ang datos ng paghahanap sa talahuluganan.',
+      );
     }
   }
 
@@ -318,7 +320,7 @@ class AnalyticsService {
     int previousSearches = 0,
   }) {
     if (streak == 0 && currentCount + previousCount > 0) {
-      return '📉 Your streak broke, but every new study session is a chance to build it again.';
+      return '📉 Naputol ang sunod-sunod mong pag-aaral, ngunit pagkakataon ang bawat bagong sesyon upang magsimula muli.';
     }
     if (currentReadingMinutes > previousReadingMinutes) {
       final increase = previousReadingMinutes == 0
@@ -328,36 +330,36 @@ class AnalyticsService {
                     100)
                 .round();
       if (currentAverage > previousAverage) {
-        return '🔥 You read $increase% more this week and increased your average quiz score!';
+        return '🔥 Tumaas nang $increase% ang binasa mo ngayong linggo at gumanda ang karaniwang iskor mo sa pagsusulit!';
       }
-      return '📖 You read $increase% more this week. Keep building your vocabulary!';
+      return '📖 Tumaas nang $increase% ang binasa mo ngayong linggo. Ipagpatuloy ang pagpapalawak ng talasalitaan!';
     }
     if (currentSearches > previousSearches && previousSearches > 0) {
       final increase =
           ((currentSearches - previousSearches) / previousSearches * 100)
               .round();
-      return '📚 You explored $increase% more unique dictionary words this week.';
+      return '📚 Naghahanap ka ng $increase% pang natatanging salita sa talahuluganan ngayong linggo.';
     }
     if (previousCount == 0 && currentCount == 0) {
-      return 'Complete a quiz or explore dictionary words to start seeing your progress.';
+      return 'Kumpletuhin ang pagsusulit o tumuklas ng mga salita sa talahuluganan upang makita ang iyong pag-unlad.';
     }
     final countChange = previousCount == 0
         ? (currentCount > 0 ? 100.0 : 0.0)
         : (currentCount - previousCount) / previousCount * 100;
     final scoreChange = currentAverage - previousAverage;
     if (countChange >= 15 && scoreChange >= 0.03) {
-      return '🔥 You completed ${countChange.round()}% more quizzes this week and your average score improved.';
+      return '🔥 Nakumpleto mo ang ${countChange.round()}% pang pagsusulit ngayong linggo at tumaas ang karaniwang iskor mo.';
     }
     if (countChange >= 15) {
-      return '🔥 You completed ${countChange.round()}% more quizzes this week. Keep the momentum going!';
+      return '🔥 Nakumpleto mo ang ${countChange.round()}% pang pagsusulit ngayong linggo. Ipagpatuloy ito!';
     }
     if (scoreChange >= 0.05) {
-      return '📈 Your average quiz score improved by ${(scoreChange * 100).round()} percentage points this week.';
+      return '📈 Tumaas nang ${(scoreChange * 100).round()} puntos-porsiyento ang karaniwang iskor mo sa pagsusulit ngayong linggo.';
     }
     if (countChange <= -20) {
-      return '📉 You completed fewer quizzes this week. A short daily session can help rebuild your routine.';
+      return '📉 Mas kaunti ang nakumpleto mong pagsusulit ngayong linggo. Makabubuo muli ng gawi ang maikling pag-aaral araw-araw.';
     }
-    return '📚 You completed $currentCount quizzes this week and your current study streak is $streak ${streak == 1 ? 'day' : 'days'}.';
+    return '📚 Nakumpleto mo ang $currentCount pagsusulit ngayong linggo at $streak ${streak == 1 ? 'araw' : 'araw'} ka nang nag-aaral nang magkakasunod.';
   }
 
   static List<_ParsedQuiz> _quizActivities(
@@ -451,18 +453,18 @@ class AnalyticsService {
 
   static String _quizInference(List<_ParsedQuiz> quizzes, List<double> decay) {
     if (quizzes.isEmpty) {
-      return 'Complete a quiz to unlock performance insights.';
+      return 'Kumpletuhin ang pagsusulit upang makita ang pagsusuri ng iyong pagganap.';
     }
     final average =
         quizzes.map((quiz) => quiz.ratio).reduce((a, b) => a + b) /
         quizzes.length;
     if (decay[0] > 0 && decay[3] < decay[0]) {
-      return 'Scores degrade after repeated attempts; the Pilak decay formula also reduces repeat rewards.';
+      return 'Bumababa ang mga iskor sa paulit-ulit na pagsagot; binabawasan din ng pormula ng Pilak ang mga gantimpala sa pag-uulit.';
     }
     if (average < 0.6) {
-      return 'Review missed terms before your next quiz to strengthen retention.';
+      return 'Balikan ang mga salitang hindi nasagot bago ang susunod na pagsusulit upang mas matandaan ang mga ito.';
     }
-    return 'Your historical quiz average is ${(average * 100).round()}%.';
+    return 'Ang karaniwang iskor mo sa mga pagsusulit ay ${(average * 100).round()}%.';
   }
 
   static String _readingInference(
@@ -473,11 +475,11 @@ class AnalyticsService {
     final searchCount = searches.fold<int>(0, (a, b) => a + b);
     if (!hasReading) {
       return searchCount == 0
-          ? 'Reading-time tracking is not active yet; your dictionary and quiz activity will appear here.'
-          : 'You explored $searchCount unique dictionary terms this week. Reading time is not being recorded yet.';
+          ? 'Hindi pa naitatala ang oras ng pagbabasa; makikita rito ang mga paghahanap sa talahuluganan at mga pagsusulit.'
+          : 'Naghahanap ka ng $searchCount natatanging salita sa talahuluganan ngayong linggo. Hindi pa naitatala ang oras ng pagbabasa.';
     }
     final minutes = readingHistory.values.fold<int>(0, (a, b) => a + b);
-    return 'You have logged $minutes minutes of active reading.';
+    return 'Naitala mo ang $minutes minuto ng aktuwal na pagbabasa.';
   }
 
   static Map<String, int> _sumTransactionsByDate(

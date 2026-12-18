@@ -1,31 +1,159 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../app/themes/app_colors.dart';
 import '../../data/database_helper.dart';
-import '../kabanata/kabanata_data.dart';
-import '../../services/speech_service.dart';
+import '../pilak/pilak_service.dart';
 import '../../services/app_feedback.dart';
+import '../../services/speech_service.dart';
+import '../../widgets/adarna_image_background.dart';
+import '../../widgets/kabanata_card_border_painter.dart';
+import 'word_card.dart';
 
 class WordDetailScreen extends StatefulWidget {
   const WordDetailScreen({super.key, required this.word});
 
   final Map<String, Object?> word;
 
+  static PageRoute<void> routeFor(Map<String, Object?> word) {
+    return PageRouteBuilder<void>(
+      transitionDuration: const Duration(milliseconds: 420),
+      reverseTransitionDuration: const Duration(milliseconds: 300),
+      pageBuilder: (context, animation, secondaryAnimation) =>
+          WordDetailScreen(word: word),
+      transitionsBuilder: (context, animation, secondaryAnimation, child) {
+        final scale = Tween<double>(begin: 0.84, end: 1).animate(
+          CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutBack,
+            reverseCurve: Curves.easeInCubic,
+          ),
+        );
+        return FadeTransition(
+          opacity: animation,
+          child: ScaleTransition(scale: scale, child: child),
+        );
+      },
+    );
+  }
+
   @override
   State<WordDetailScreen> createState() => _WordDetailScreenState();
 }
 
-class _WordDetailScreenState extends State<WordDetailScreen> {
+class _WordDetailScreenState extends State<WordDetailScreen>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _flipController;
   late bool _isSaved;
+  final Stopwatch _readingClock = Stopwatch();
+  Timer? _readingTimer;
+  int _reportedReadingMinutes = 0;
+  bool _readingTrackingFailed = false;
+  bool _isUpdatingSave = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _isSaved = (widget.word['is_saved'] as int? ?? 0) == 1;
+    _flipController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 560),
+    );
+    _startReadingTracking();
+    _recordWordDiscovery();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopReadingTracking();
+    _flipController.dispose();
+    super.dispose();
+  }
+
+  String get _wordTerm => widget.word['term'] as String? ?? '';
+
+  void _startReadingTracking() {
+    _readingClock.start();
+    _readingTimer ??= Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => _recordElapsedReading(),
+    );
+  }
+
+  void _stopReadingTracking() {
+    _readingClock.stop();
+    _readingTimer?.cancel();
+    _readingTimer = null;
+    _recordElapsedReading();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _startReadingTracking();
+    } else {
+      _stopReadingTracking();
+    }
+  }
+
+  void _recordElapsedReading() {
+    if (_readingTrackingFailed) return;
+    final elapsedMinutes = _readingClock.elapsed.inMinutes;
+    final minutesToRecord = elapsedMinutes - _reportedReadingMinutes;
+    if (minutesToRecord <= 0) return;
+    _reportedReadingMinutes = elapsedMinutes;
+    unawaited(_saveReadingMinutes(minutesToRecord));
+  }
+
+  Future<void> _saveReadingMinutes(int minutes) async {
+    try {
+      await PilakService.instance.rewardActiveReading(minutes);
+    } catch (error) {
+      _readingTrackingFailed = true;
+      _readingTimer?.cancel();
+      _readingTimer = null;
+      AppFeedback.show('Hindi maitala ang oras ng pagbabasa: $error');
+    }
+  }
+
+  Future<void> _recordWordDiscovery() async {
+    try {
+      final isNew = await DatabaseHelper.instance.recordWordDiscovery(
+        _wordTerm,
+      );
+      if (isNew && mounted) {
+        AppFeedback.showBadges(
+          DatabaseHelper.instance.takeNewlyUnlockedRewards(),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        AppFeedback.show('Hindi maitala ang natuklasang salita: $error');
+      }
+    }
+  }
+
+  String _metadataValue(String key) {
+    final value = widget.word[key];
+    return value is String ? value.trim() : '';
+  }
+
+  void _flipCard() {
+    if (_flipController.value < 0.5) {
+      _flipController.forward();
+    } else {
+      _flipController.reverse();
+    }
   }
 
   Future<void> _toggleSaved() async {
+    if (_isUpdatingSave) return;
+    setState(() => _isUpdatingSave = true);
     final nextValue = !_isSaved;
     try {
       await DatabaseHelper.instance.setWordSaved(
@@ -36,16 +164,19 @@ class _WordDetailScreenState extends State<WordDetailScreen> {
         setState(() => _isSaved = nextValue);
         AppFeedback.show(
           nextValue
-              ? 'Saved "$_wordTerm".'
-              : 'Removed "$_wordTerm" from saved words.',
+              ? 'Naitala ang "$_wordTerm".'
+              : 'Inalis ang "$_wordTerm" sa mga nakaimbak na salita.',
+        );
+        AppFeedback.showBadges(
+          DatabaseHelper.instance.takeNewlyUnlockedRewards(),
         );
       }
     } catch (error) {
-      if (mounted) AppFeedback.show('Could not update saved word: $error');
+      if (mounted) AppFeedback.show('Hindi mabago ang tala ng salita: $error');
+    } finally {
+      if (mounted) setState(() => _isUpdatingSave = false);
     }
   }
-
-  String get _wordTerm => widget.word['term'] as String? ?? '';
 
   Future<void> _shareWord() async {
     try {
@@ -56,10 +187,10 @@ class _WordDetailScreenState extends State<WordDetailScreen> {
         ),
       );
       if (result.status == ShareResultStatus.success) {
-        AppFeedback.show('Shared "$_wordTerm" successfully.');
+        AppFeedback.show('Matagumpay na naibahagi ang "$_wordTerm".');
       }
     } catch (error) {
-      if (mounted) AppFeedback.show('Could not share "$_wordTerm": $error');
+      if (mounted) AppFeedback.show('Hindi maibahagi ang "$_wordTerm": $error');
     }
   }
 
@@ -75,112 +206,268 @@ class _WordDetailScreenState extends State<WordDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final imagePath = widget.word['image_path'] as String?;
-    final term = _wordTerm;
+    final pronunciation = _metadataValue('pronunciation').isEmpty
+        ? _wordTerm
+        : _metadataValue('pronunciation');
+    final imagePath = _metadataValue('image_path');
     final partOfSpeech = _metadataValue('part_of_speech');
-    final definition = widget.word['definition'] as String? ?? '';
-    final kabanataValue = widget.word['kabanata'];
-    final kabanataNumber = kabanataValue is int
-        ? kabanataValue
-        : int.tryParse('$kabanataValue');
-    final kabanata = kabanataByNumber(kabanataNumber);
-    return Scaffold(
-      appBar: AppBar(title: const SizedBox.shrink()),
-      body: ListView(
-        padding: EdgeInsets.zero,
-        children: [
-          _WordHero(
-            term: term,
-            saved: _isSaved,
-            onSave: _toggleSaved,
-            onShare: _shareWord,
-          ),
-          if (imagePath != null && imagePath.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 18, 18, 0),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: Image.asset(
-                  imagePath,
-                  height: 220,
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) => Container(
-                    height: 150,
-                    color: AppColors.sapphire.withValues(alpha: 0.08),
-                    child: const Icon(Icons.menu_book_outlined, size: 64),
-                  ),
-                ),
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
+    final definition = _metadataValue('definition');
+
+    return AdarnaImageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const SizedBox.shrink()),
+        body: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 8, 18, 16),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (partOfSpeech.isNotEmpty) ...[
-                  Text(
-                    partOfSpeech,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      color: Theme.of(context).colorScheme.primary,
-                      fontWeight: FontWeight.bold,
+                Expanded(
+                  child: Center(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final cardWidth = math.min(constraints.maxWidth, 520.0);
+                        return SizedBox(
+                          width: cardWidth,
+                          height: constraints.maxHeight,
+                          child: AnimatedBuilder(
+                            animation: _flipController,
+                            builder: (context, child) {
+                              final angle = _flipController.value * math.pi;
+                              final showBack = _flipController.value >= 0.5;
+                              return GestureDetector(
+                                onTap: _flipCard,
+                                child: Transform(
+                                  alignment: Alignment.center,
+                                  transform: Matrix4.identity()
+                                    ..setEntry(3, 2, 0.001)
+                                    ..rotateY(angle),
+                                  child: Transform(
+                                    alignment: Alignment.center,
+                                    transform: Matrix4.rotationY(
+                                      showBack ? math.pi : 0,
+                                    ),
+                                    child: CustomPaint(
+                                      foregroundPainter:
+                                          KabanataCardBorderPainter(),
+                                      child: Card(
+                                        key: const ValueKey('word-flash-card'),
+                                        margin: EdgeInsets.zero,
+                                        clipBehavior: Clip.antiAlias,
+                                        elevation: 8,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            26,
+                                          ),
+                                        ),
+                                        child: ColoredBox(
+                                          color: AppColors.baconBeige,
+                                          child: showBack
+                                              ? _WordBackFace(
+                                                  term: _wordTerm,
+                                                  synonyms: _metadataValue(
+                                                    'synonyms',
+                                                  ),
+                                                  antonyms: _metadataValue(
+                                                    'antonyms',
+                                                  ),
+                                                  example: _metadataValue(
+                                                    'sample_sentence',
+                                                  ),
+                                                )
+                                              : _WordFrontFace(
+                                                  term: _wordTerm,
+                                                  pronunciation: pronunciation,
+                                                  partOfSpeech: partOfSpeech,
+                                                  definition: definition,
+                                                  imagePath: imagePath,
+                                                  onSpeak: () =>
+                                                      _speak(pronunciation),
+                                                ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        );
+                      },
                     ),
                   ),
-                  const SizedBox(height: 10),
-                ],
-                _PronunciationRow(term: term, onSpeak: () => _speak(term)),
-                const SizedBox(height: 20),
-                Text(
-                  'Kahulugan',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: AppColors.sapphire,
-                    fontWeight: FontWeight.bold,
-                  ),
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  definition,
-                  style: Theme.of(context).textTheme.bodyLarge
-                      ?.copyWith(color: AppColors.midnight, height: 1.55),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    IconButton.filledTonal(
+                      tooltip: _isSaved
+                          ? 'Alisin sa mga nakaimbak'
+                          : 'Itala ang salita',
+                      onPressed: _isUpdatingSave ? null : _toggleSaved,
+                      icon: AnimatedSavedWordIcon(isSaved: _isSaved),
+                    ),
+                    const SizedBox(width: 28),
+                    IconButton.filledTonal(
+                      tooltip: 'Ibahagi ang salita',
+                      onPressed: _shareWord,
+                      icon: const Icon(Icons.share_outlined),
+                    ),
+                  ],
                 ),
-                if (_metadataValue('sample_sentence').isNotEmpty)
-                  _WordMetadata(
-                    title: 'Halimbawa',
-                    value: _metadataValue('sample_sentence'),
-                    italic: true,
-                  ),
-                if (_metadataValue('synonyms').isNotEmpty)
-                  _WordMetadata(
-                    title: 'Kasingkahulugan',
-                    value: _metadataValue('synonyms'),
-                  ),
-                if (_metadataValue('antonyms').isNotEmpty)
-                  _WordMetadata(
-                    title: 'Kasalungat',
-                    value: _metadataValue('antonyms'),
-                  ),
-                if (kabanataNumber != null)
-                  _WordMetadata(
-                    title: 'Kabanata',
-                    value: kabanata == null
-                        ? 'Kabanata $kabanataNumber'
-                        : kabanata.label,
-                  ),
               ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }
+}
 
-  String _metadataValue(String key) {
-    final value = widget.word[key];
-    return value is String ? value.trim() : '';
+class _WordFrontFace extends StatelessWidget {
+  const _WordFrontFace({
+    required this.term,
+    required this.pronunciation,
+    required this.partOfSpeech,
+    required this.definition,
+    required this.imagePath,
+    required this.onSpeak,
+  });
+
+  final String term;
+  final String pronunciation;
+  final String partOfSpeech;
+  final String definition;
+  final String imagePath;
+  final VoidCallback onSpeak;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(22),
+      children: [
+        Text(
+          term,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+            color: AppColors.sapphire,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 18),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: SizedBox(
+            height: 170,
+            child: imagePath.isEmpty
+                ? _imageFallback()
+                : Image.asset(
+                    imagePath,
+                    fit: BoxFit.cover,
+                    cacheWidth:
+                        ((MediaQuery.sizeOf(context).width - 44) *
+                                MediaQuery.devicePixelRatioOf(context))
+                            .round(),
+                    errorBuilder: (context, error, stackTrace) =>
+                        _imageFallback(),
+                  ),
+          ),
+        ),
+        const SizedBox(height: 18),
+        Row(
+          children: [
+            Expanded(
+              child: _WordSection(title: 'Pagbigkas', value: pronunciation),
+            ),
+            IconButton(
+              tooltip: 'Pakinggan ang pagbigkas',
+              onPressed: onSpeak,
+              color: AppColors.sapphire,
+              icon: const Icon(Icons.volume_up_outlined),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        _WordSection(
+          title: 'Bahagi ng pananalita',
+          value: partOfSpeech.isEmpty ? 'Walang nakatala.' : partOfSpeech,
+        ),
+        const SizedBox(height: 14),
+        _WordSection(
+          title: 'Kahulugan',
+          value: definition.isEmpty
+              ? 'Walang kahulugang nakatala.'
+              : definition,
+        ),
+      ],
+    );
+  }
+
+  Widget _imageFallback() {
+    return ColoredBox(
+      color: AppColors.sapphire.withValues(alpha: 0.08),
+      child: const Center(
+        child: Icon(
+          Icons.image_not_supported_outlined,
+          size: 64,
+          color: AppColors.sapphire,
+        ),
+      ),
+    );
   }
 }
 
-class _WordMetadata extends StatelessWidget {
-  const _WordMetadata({
+class _WordBackFace extends StatelessWidget {
+  const _WordBackFace({
+    required this.term,
+    required this.synonyms,
+    required this.antonyms,
+    required this.example,
+  });
+
+  final String term;
+  final String synonyms;
+  final String antonyms;
+  final String example;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        Text(
+          term,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+            color: AppColors.sapphire,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 28),
+        _WordSection(
+          title: 'Kasingkahulugan',
+          value: synonyms.isEmpty ? 'Walang nakatala.' : synonyms,
+        ),
+        const SizedBox(height: 22),
+        _WordSection(
+          title: 'Kasalungat',
+          value: antonyms.isEmpty ? 'Walang nakatala.' : antonyms,
+        ),
+        const SizedBox(height: 22),
+        _WordSection(
+          title: 'Halimbawa',
+          value: example.isEmpty ? 'Walang halimbawa.' : example,
+          italic: true,
+        ),
+      ],
+    );
+  }
+}
+
+class _WordSection extends StatelessWidget {
+  const _WordSection({
     required this.title,
     required this.value,
     this.italic = false,
@@ -192,153 +479,24 @@ class _WordMetadata extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 22),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(
-              color: AppColors.sapphire,
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 16,
-              height: 1.45,
-              fontStyle: italic ? FontStyle.italic : FontStyle.normal,
-              color: AppColors.midnight,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _WordHero extends StatelessWidget {
-  const _WordHero({
-    required this.term,
-    required this.saved,
-    required this.onSave,
-    required this.onShare,
-  });
-
-  final String term;
-  final bool saved;
-  final VoidCallback onSave;
-  final VoidCallback onShare;
-
-  @override
-  Widget build(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [primary, AppColors.midnight],
-        ),
-      ),
-      child: Column(
-        children: [
-          Text(
-            term,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-              color: Colors.white,
-              fontWeight: FontWeight.bold,
-              letterSpacing: 0.2,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _HeroAction(
-                tooltip: saved ? 'Remove saved word' : 'Save word',
-                icon: saved ? Icons.bookmark : Icons.bookmark_border,
-                onPressed: onSave,
-              ),
-              const SizedBox(width: 20),
-              _HeroAction(
-                tooltip: 'Share word',
-                icon: Icons.share_outlined,
-                onPressed: onShare,
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _HeroAction extends StatelessWidget {
-  const _HeroAction({
-    required this.tooltip,
-    required this.icon,
-    required this.onPressed,
-  });
-
-  final String tooltip;
-  final IconData icon;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: IconButton(
-        onPressed: onPressed,
-        style: IconButton.styleFrom(
-          foregroundColor: Colors.white,
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.8)),
-          shape: const CircleBorder(),
-          minimumSize: const Size(44, 44),
-        ),
-        icon: Icon(icon, size: 21),
-      ),
-    );
-  }
-}
-
-class _PronunciationRow extends StatelessWidget {
-  const _PronunciationRow({required this.term, required this.onSpeak});
-
-  final String term;
-  final VoidCallback onSpeak;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Bigkas',
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: AppColors.midnight.withValues(alpha: 0.72)),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            term,
-            style: Theme.of(context).textTheme.bodyMedium
-                ?.copyWith(color: AppColors.midnight, letterSpacing: 0.3),
+          title,
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+            color: AppColors.sapphire,
+            fontWeight: FontWeight.bold,
           ),
         ),
-        IconButton(
-          tooltip: 'Listen to pronunciation',
-          visualDensity: VisualDensity.compact,
-          onPressed: onSpeak,
-          icon: const Icon(Icons.volume_up_outlined),
-          color: AppColors.sapphire,
+        const SizedBox(height: 6),
+        Text(
+          value,
+          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+            color: AppColors.midnight,
+            height: 1.45,
+            fontStyle: italic ? FontStyle.italic : FontStyle.normal,
+          ),
         ),
       ],
     );

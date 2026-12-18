@@ -4,34 +4,62 @@ enum QuizMode { multipleChoice, identification, flashcards }
 
 enum QuizWordSource { freestyle, chooseWords, randomWords, kabanataQuiz }
 
+String quizModeLabel(QuizMode mode) => switch (mode) {
+  QuizMode.multipleChoice => 'Maraming Pagpipilian',
+  QuizMode.identification => 'Pagtukoy',
+  QuizMode.flashcards => 'Mga Kard ng Salita',
+};
+
+String quizModeLabelFromValue(String value) => switch (value) {
+  'Multiple Choice' || 'multipleChoice' => 'Maraming Pagpipilian',
+  'Identification' || 'identification' => 'Pagtukoy',
+  'Flashcards' || 'flashcards' || 'Cards' => 'Mga Kard ng Salita',
+  _ => value,
+};
+
+String quizWordSourceLabelFromValue(String value) => switch (value) {
+  'freestyle' => 'Sariling Gawa',
+  'chooseWords' => 'Pumili ng mga Salita',
+  'randomWords' => 'Mga Salitang Pinili nang Sapalaran',
+  'kabanataQuiz' => 'Pagsusulit sa Kabanata',
+  _ => value,
+};
+
 class QuizQuestion {
   const QuizQuestion({
     required this.prompt,
     required this.answer,
     this.options = const [],
+    this.imagePath,
   });
 
   final String prompt;
   final String answer;
   final List<String> options;
+  final String? imagePath;
 
   Map<String, Object?> toJson() => {
     'prompt': prompt,
     'answer': answer,
     'options': options,
+    if (imagePath != null) 'imagePath': imagePath,
   };
 
   factory QuizQuestion.fromJson(Map<String, Object?> json) {
     final prompt = json['prompt'];
     final answer = json['answer'];
     final options = json['options'];
+    final imagePath = json['imagePath'];
     if (prompt is! String || answer is! String || options is! List) {
-      throw const FormatException('Saved quiz question is invalid.');
+      throw const FormatException(
+        'Di-wasto ang nakaimbak na tanong sa pagsusulit.',
+      );
     }
     return QuizQuestion(
       prompt: prompt,
       answer: answer,
       options: options.whereType<String>().toList(growable: false),
+      imagePath: imagePath is String ? imagePath : null,
     );
   }
 }
@@ -63,7 +91,7 @@ class QuizBuilder {
       throw ArgumentError.value(
         words,
         'words',
-        'At least one word is required.',
+        'Kailangan ng kahit isang salita.',
       );
     }
 
@@ -74,13 +102,13 @@ class QuizBuilder {
       throw ArgumentError.value(
         words,
         'words',
-        'Words need a term and definition.',
+        'Kailangan ng pangalan at kahulugan ang bawat salita.',
       );
     }
 
     if (mode == QuizMode.multipleChoice && candidates.length < 2) {
       throw ArgumentError(
-        'Multiple Choice needs at least two unique dictionary terms.',
+        'Kailangan ng hindi bababa sa dalawang natatanging salita para sa maraming pagpipilian.',
       );
     }
 
@@ -118,7 +146,11 @@ class QuizBuilder {
     final term = (word['term'] as String).trim();
     final definition = (word['definition'] as String).trim();
     if (mode == QuizMode.flashcards) {
-      return QuizQuestion(prompt: term, answer: definition);
+      return QuizQuestion(
+        prompt: term,
+        answer: definition,
+        imagePath: word['image_path'] as String?,
+      );
     }
     if (mode == QuizMode.identification) {
       return QuizQuestion(prompt: definition, answer: term);

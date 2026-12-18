@@ -1,14 +1,26 @@
+import 'dart:async';
+
+import 'package:animations/animations.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/themes/app_colors.dart';
 import '../../data/database_helper.dart';
 import '../../services/app_feedback.dart';
+import '../../widgets/kabanata_card_border_painter.dart';
+import '../../widgets/press_scale.dart';
+import 'word_detail_screen.dart';
 
 class WordCard extends StatefulWidget {
-  const WordCard({super.key, required this.word, required this.onTap});
+  const WordCard({
+    super.key,
+    required this.word,
+    required this.onTap,
+    this.onClosed,
+  });
 
   final Map<String, Object?> word;
-  final VoidCallback onTap;
+  final Future<void> Function(VoidCallback openContainer) onTap;
+  final VoidCallback? onClosed;
 
   @override
   State<WordCard> createState() => _WordCardState();
@@ -17,6 +29,7 @@ class WordCard extends StatefulWidget {
 class _WordCardState extends State<WordCard> {
   late bool _isSaved;
   bool _isUpdatingSave = false;
+  bool _isOpeningWord = false;
 
   @override
   void initState() {
@@ -34,99 +47,143 @@ class _WordCardState extends State<WordCard> {
 
   Future<void> _toggleSaved() async {
     if (_isUpdatingSave) return;
-    setState(() => _isUpdatingSave = true);
-    final nextValue = !_isSaved;
+    final previousValue = _isSaved;
+    final nextValue = !previousValue;
+    setState(() {
+      _isUpdatingSave = true;
+      _isSaved = nextValue;
+    });
     try {
       await DatabaseHelper.instance.setWordSaved(
         widget.word['id'] as int,
         nextValue,
       );
       if (mounted) {
-        setState(() => _isSaved = nextValue);
         AppFeedback.show(
           nextValue
-              ? 'Saved "${widget.word['term']}".'
-              : 'Removed "${widget.word['term']}" from saved words.',
+              ? 'Naitala ang "${widget.word['term']}".'
+              : 'Inalis ang "${widget.word['term']}" sa mga nakaimbak na salita.',
         );
       }
     } catch (error) {
       if (mounted) {
-        AppFeedback.show('Could not update saved word: $error');
+        setState(() => _isSaved = previousValue);
+        AppFeedback.show('Hindi mabago ang tala ng salita: $error');
       }
     } finally {
       if (mounted) setState(() => _isUpdatingSave = false);
     }
   }
 
+  Future<void> _openWord(VoidCallback openContainer) async {
+    if (_isOpeningWord) return;
+    _isOpeningWord = true;
+    try {
+      await widget.onTap(openContainer);
+    } finally {
+      _isOpeningWord = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final imagePath = widget.word['image_path'] as String?;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: widget.onTap,
-        child: SizedBox(
-          height: 128,
-          child: Row(
-            children: [
-              SizedBox(
-                width: 116,
-                height: double.infinity,
-                child: imagePath == null || imagePath.isEmpty
-                    ? _imageFallback()
-                    : Image.asset(
-                        imagePath,
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) =>
-                            _imageFallback(),
-                      ),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 4, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+    return OpenContainer<void>(
+      tappable: false,
+      transitionDuration: const Duration(milliseconds: 380),
+      transitionType: ContainerTransitionType.fade,
+      closedColor: Colors.transparent,
+      openColor: Colors.transparent,
+      closedElevation: 0,
+      openElevation: 0,
+      onClosed: (_) => widget.onClosed?.call(),
+      openBuilder: (context, closeContainer) =>
+          WordDetailScreen(word: widget.word),
+      closedBuilder: (context, openContainer) => PressScale(
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: CustomPaint(
+            foregroundPainter: KabanataCardBorderPainter(),
+            child: Card(
+              margin: EdgeInsets.zero,
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => unawaited(_openWord(openContainer)),
+                child: SizedBox(
+                  height: 128,
+                  child: Row(
                     children: [
-                      Text(
-                        widget.word['term'] as String? ?? '',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.bold,
-                        ),
+                      SizedBox(
+                        width: 116,
+                        height: double.infinity,
+                        child: imagePath == null || imagePath.isEmpty
+                            ? _imageFallback()
+                            : Image.asset(
+                                imagePath,
+                                fit: BoxFit.cover,
+                                cacheWidth:
+                                    (116 *
+                                            MediaQuery.devicePixelRatioOf(
+                                              context,
+                                            ))
+                                        .round(),
+                                errorBuilder: (context, error, stackTrace) =>
+                                    _imageFallback(),
+                              ),
                       ),
-                      const SizedBox(height: 6),
                       Expanded(
-                        child: Text(
-                          widget.word['definition'] as String? ?? '',
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: Colors.grey.shade700),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                widget.word['term'] as String? ?? '',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: AppColors.sapphire,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Expanded(
+                                child: Text(
+                                  widget.word['definition'] as String? ?? '',
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: AppColors.mutedText,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                'Pindutin upang makita ang buong kahulugan',
+                                style: TextStyle(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .secondary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                      Text(
-                        'Tap for full definition',
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.secondary,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
+                      IconButton(
+                        tooltip: _isSaved
+                            ? 'Alisin sa mga nakaimbak'
+                            : 'Itala ang salita',
+                        onPressed: _isUpdatingSave ? null : _toggleSaved,
+                        icon: AnimatedSavedWordIcon(isSaved: _isSaved),
                       ),
                     ],
                   ),
                 ),
               ),
-              IconButton(
-                tooltip: _isSaved ? 'Remove saved word' : 'Save word',
-                onPressed: _isUpdatingSave ? null : _toggleSaved,
-                icon: Icon(
-                  _isSaved ? Icons.favorite : Icons.favorite_border,
-                  color: _isSaved ? AppColors.crimson : null,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -143,4 +200,31 @@ class _WordCardState extends State<WordCard> {
       ),
     ),
   );
+}
+
+class AnimatedSavedWordIcon extends StatelessWidget {
+  const AnimatedSavedWordIcon({super.key, required this.isSaved});
+
+  final bool isSaved;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.75, end: 1).animate(animation),
+          child: child,
+        ),
+      ),
+      child: Icon(
+        isSaved ? Icons.bookmark : Icons.bookmark_border,
+        key: ValueKey<bool>(isSaved),
+        color: isSaved ? AppColors.crimson : null,
+      ),
+    );
+  }
 }

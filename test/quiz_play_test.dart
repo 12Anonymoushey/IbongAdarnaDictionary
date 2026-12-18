@@ -36,11 +36,11 @@ void main() {
     await tester.tap(find.text('Adarna'));
     await tester.pump();
     expect(find.byIcon(Icons.radio_button_checked), findsOneWidget);
-    await tester.tap(find.text('Check answer'));
+    await tester.tap(find.text('Suriin ang sagot'));
     await tester.pump();
 
-    expect(find.text('Correct!'), findsOneWidget);
-    expect(find.text('Finish quiz'), findsOneWidget);
+    expect(find.text('Tama!'), findsOneWidget);
+    expect(find.text('Tapusin ang pagsusulit'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -59,10 +59,10 @@ void main() {
     );
 
     await tester.enterText(find.byType(TextField), 'adarna');
-    await tester.tap(find.text('Check answer'));
+    await tester.tap(find.text('Suriin ang sagot'));
     await tester.pump();
 
-    expect(find.text('Correct!'), findsOneWidget);
+    expect(find.text('Tama!'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -78,14 +78,14 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('Reveal answer'));
+    await tester.tap(find.text('Ipakita ang sagot'));
     await tester.pump();
     expect(find.text('A magical bird.'), findsOneWidget);
 
-    await tester.tap(find.text('I knew it'));
+    await tester.tap(find.text('Alam ko ito'));
     await tester.pump();
-    expect(find.text('Marked as known.'), findsOneWidget);
-    expect(find.text('Finish quiz'), findsOneWidget);
+    expect(find.text('Minarkahang alam na.'), findsOneWidget);
+    expect(find.text('Tapusin ang pagsusulit'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -119,33 +119,33 @@ void main() {
           case QuizMode.multipleChoice:
             await tester.tap(find.text('Adarna'));
             await tester.pump();
-            await tester.tap(find.text('Check answer'));
+            await tester.tap(find.text('Suriin ang sagot'));
           case QuizMode.identification:
             await tester.enterText(find.byType(TextField), 'Adarna');
-            await tester.tap(find.text('Check answer'));
+            await tester.tap(find.text('Suriin ang sagot'));
           case QuizMode.flashcards:
-            await tester.tap(find.text('Reveal answer'));
+            await tester.tap(find.text('Ipakita ang sagot'));
             await tester.pump();
-            await tester.tap(find.text('I knew it'));
+            await tester.tap(find.text('Alam ko ito'));
             await tester.pump();
         }
         await tester.pump();
-        await tester.tap(find.text('Finish quiz'));
+        await tester.tap(find.text('Tapusin ang pagsusulit'));
         await tester.pumpAndSettle();
       }
 
       await finishAttempt();
       expect(savedScores, hasLength(1));
-      expect(find.text('Retake quiz'), findsOneWidget);
+      expect(find.text('Ulitin ang pagsusulit'), findsOneWidget);
 
-      await tester.tap(find.text('Retake quiz'));
+      await tester.tap(find.text('Ulitin ang pagsusulit'));
       await tester.pumpAndSettle();
       expect(find.text('1/1'), findsOneWidget);
 
       await finishAttempt();
       expect(savedScores, hasLength(2));
       expect(
-        find.textContaining('Each attempt is recorded separately.'),
+        find.textContaining('Hiwalay na itinatala ang bawat pagsubok.'),
         findsOneWidget,
       );
       await tester.pumpWidget(const SizedBox.shrink());
