@@ -1,20 +1,180 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:cloud_firestore/cloud_firestore.dart' hide Transaction;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart' as http_io;
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
+
+import '../firebase_options.dart';
+
+class RemoteSyncStatus {
+  const RemoteSyncStatus({
+    required this.available,
+    required this.remoteVersion,
+    required this.localVersion,
+    required this.summary,
+    this.remoteUpdatedAt,
+    this.errorCode,
+  });
+
+  final bool available;
+  final int remoteVersion;
+  final int localVersion;
+  final String summary;
+  final DateTime? remoteUpdatedAt;
+  final String? errorCode;
+
+  bool get isUnavailable => errorCode != null;
+}
+
+class RemoteSyncResult {
+  const RemoteSyncResult({
+    required this.changedRows,
+    required this.version,
+    required this.summary,
+    this.announcementChangedRows = 0,
+  });
+
+  final int changedRows;
+  final int version;
+  final String summary;
+  final int announcementChangedRows;
+}
 
 class DatabaseHelper {
   DatabaseHelper._();
 
   static final DatabaseHelper instance = DatabaseHelper._();
   static const String _databaseName = 'dictionary.db';
-  static const int _databaseVersion = 3;
+  static const int _databaseVersion = 5;
   static const String _bundledWordsVersion = '2';
   Future<Database>? _databaseFuture;
   final List<String> _pendingRewardUnlocks = [];
+
+  http.Client _createRestClient() {
+    final securityContext = SecurityContext(withTrustedRoots: true);
+    final httpClient = HttpClient(context: securityContext)
+      ..connectionTimeout = const Duration(seconds: 15);
+    return http_io.IOClient(httpClient);
+  }
+
+  Future<String> _windowsCurlRequest(Uri uri, {String? jsonBody}) async {
+    final curlPath = Platform.operatingSystem == 'windows'
+        ? r'C:\Windows\System32\curl.exe'
+        : 'curl.exe';
+    final result = await Process.run(curlPath, [
+      '--silent',
+      '--show-error',
+      '--fail-with-body',
+      '--location',
+      '--ssl-no-revoke',
+      '--connect-timeout',
+      '15',
+      '--max-time',
+      '30',
+      '--request',
+      jsonBody == null ? 'GET' : 'POST',
+      '--url',
+      uri.toString(),
+      if (jsonBody != null) ...[
+        '--header',
+        'Content-Type: application/json',
+        '--data-binary',
+        jsonBody,
+      ],
+    ], runInShell: false);
+    if (result.exitCode != 0) {
+      throw HttpException(
+        'Hindi ma-konekta sa Firestore: ${result.stderr}',
+        uri: uri,
+      );
+    }
+    return result.stdout as String;
+  }
+
+  Future<void> _windowsCurlDownload(
+    Uri uri,
+    File destination, {
+    String fileLabel = 'file',
+  }) async {
+    final curlPath = Platform.operatingSystem == 'windows'
+        ? r'C:\Windows\System32\curl.exe'
+        : 'curl.exe';
+    final result = await Process.run(curlPath, [
+      '--silent',
+      '--show-error',
+      '--fail-with-body',
+      '--location',
+      '--ssl-no-revoke',
+      '--connect-timeout',
+      '15',
+      '--max-time',
+      '30',
+      '--request',
+      'GET',
+      '--url',
+      uri.toString(),
+      '--output',
+      destination.path,
+    ], runInShell: false);
+    if (result.exitCode != 0) {
+      throw HttpException(
+        'Hindi ma-download ang $fileLabel: ${result.stderr}',
+        uri: uri,
+      );
+    }
+  }
+
+  Future<String> _restGet(Uri uri) async {
+    if (Platform.operatingSystem == 'windows') {
+      return _windowsCurlRequest(uri);
+    }
+    final client = _createRestClient();
+    try {
+      final response = await client.get(uri);
+      if (response.statusCode != 200) {
+        throw HttpException(
+          'Hindi ma-check ang sync (${response.statusCode}).',
+          uri: uri,
+        );
+      }
+      return response.body;
+    } on HandshakeException {
+      return _windowsCurlRequest(uri);
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<String> _restPost(Uri uri, String jsonBody) async {
+    if (Platform.operatingSystem == 'windows') {
+      return _windowsCurlRequest(uri, jsonBody: jsonBody);
+    }
+    final client = _createRestClient();
+    try {
+      final response = await client.post(
+        uri,
+        headers: {'Content-Type': 'application/json'},
+        body: jsonBody,
+      );
+      if (response.statusCode != 200) {
+        throw HttpException(
+          'Hindi ma-load ang Firestore (${response.statusCode}).',
+          uri: uri,
+        );
+      }
+      return response.body;
+    } on HandshakeException {
+      return _windowsCurlRequest(uri, jsonBody: jsonBody);
+    } finally {
+      client.close();
+    }
+  }
 
   Future<Database> get database => _databaseFuture ??= _openDatabase();
 
@@ -77,7 +237,12 @@ class DatabaseHelper {
         antonyms TEXT,
         sample_sentence TEXT,
         image_path TEXT,
-        is_saved INTEGER NOT NULL DEFAULT 0
+        image_url TEXT,
+        audio_url TEXT,
+        local_audio_path TEXT,
+        is_saved INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT,
+        is_deleted INTEGER NOT NULL DEFAULT 0
       )
     ''');
     await db.execute('''
@@ -110,6 +275,9 @@ class DatabaseHelper {
         antonyms TEXT,
         sample_sentence TEXT,
         image_path TEXT,
+        image_url TEXT,
+        audio_url TEXT,
+        local_audio_path TEXT,
         is_saved INTEGER NOT NULL DEFAULT 0
       )
     ''');
@@ -124,7 +292,12 @@ class DatabaseHelper {
       'antonyms': 'TEXT',
       'sample_sentence': 'TEXT',
       'image_path': 'TEXT',
+      'image_url': 'TEXT',
+      'audio_url': 'TEXT',
+      'local_audio_path': 'TEXT',
       'is_saved': 'INTEGER NOT NULL DEFAULT 0',
+      'updated_at': 'TEXT',
+      'is_deleted': 'INTEGER NOT NULL DEFAULT 0',
     };
     for (final entry in wordAdditions.entries) {
       if (!existingWordColumns.contains(entry.key)) {
@@ -229,15 +402,49 @@ class DatabaseHelper {
         kabanata_number INTEGER,
         questions TEXT NOT NULL,
         quiz_origin TEXT NOT NULL DEFAULT 'user',
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        updated_at TEXT,
+        is_deleted INTEGER NOT NULL DEFAULT 0
       )
     ''');
     final draftColumns = await db.rawQuery('PRAGMA table_info(quiz_drafts)');
-    if (!draftColumns.any((column) => column['name'] == 'quiz_origin')) {
-      await db.execute(
-        "ALTER TABLE quiz_drafts ADD COLUMN quiz_origin TEXT NOT NULL DEFAULT 'user'",
-      );
+    final existingDraftColumns = draftColumns
+        .map((row) => row['name'] as String)
+        .toSet();
+    const draftAdditions = <String, String>{
+      'quiz_origin': "TEXT NOT NULL DEFAULT 'user'",
+      'updated_at': 'TEXT',
+      'is_deleted': 'INTEGER NOT NULL DEFAULT 0',
+    };
+    for (final entry in draftAdditions.entries) {
+      if (!existingDraftColumns.contains(entry.key)) {
+        await db.execute(
+          'ALTER TABLE quiz_drafts ADD COLUMN ${entry.key} ${entry.value}',
+        );
+      }
     }
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS announcements (
+        id INTEGER PRIMARY KEY,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        type TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS chapters (
+        number INTEGER PRIMARY KEY,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL,
+        image_url TEXT,
+        image_path TEXT,
+        updated_at TEXT NOT NULL,
+        is_deleted INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
     await db.execute('''
       CREATE TABLE IF NOT EXISTS quiz_pilak_locks (
         quiz_name TEXT PRIMARY KEY,
@@ -265,6 +472,14 @@ class DatabaseHelper {
     batch.insert('app_settings', {
       'setting_key': 'bundled_words_version',
       'setting_value': '0',
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    batch.insert('app_settings', {
+      'setting_key': 'sync_local_version',
+      'setting_value': '0',
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    batch.insert('app_settings', {
+      'setting_key': 'sync_last_synced_at',
+      'setting_value': '',
     }, conflictAlgorithm: ConflictAlgorithm.ignore);
     await batch.commit(noResult: true);
     await _syncBundledWords(db);
@@ -577,7 +792,11 @@ class DatabaseHelper {
   Future<List<Map<String, Object?>>> getWords([String query = '']) async {
     final db = await database;
     if (query.trim().isEmpty) {
-      return db.query('words', orderBy: 'term COLLATE NOCASE');
+      return db.query(
+        'words',
+        where: 'is_deleted = 0',
+        orderBy: 'term COLLATE NOCASE',
+      );
     }
     final escapedQuery = query
         .trim()
@@ -587,7 +806,7 @@ class DatabaseHelper {
     final pattern = '%$escapedQuery%';
     return db.query(
       'words',
-      where: "term LIKE ? ESCAPE '\\' OR definition LIKE ? ESCAPE '\\'",
+      where: "is_deleted = 0 AND (term LIKE ? ESCAPE '\\' OR definition LIKE ? ESCAPE '\\')",
       whereArgs: [pattern, pattern],
       orderBy: 'term COLLATE NOCASE',
     );
@@ -602,7 +821,7 @@ class DatabaseHelper {
     if (trimmedQuery.isEmpty) {
       return db.query(
         'words',
-        where: 'kabanata = ?',
+        where: 'is_deleted = 0 AND kabanata = ?',
         whereArgs: [kabanata],
         orderBy: 'term COLLATE NOCASE',
       );
@@ -614,7 +833,7 @@ class DatabaseHelper {
     final pattern = '%$escapedQuery%';
     return db.query(
       'words',
-      where: "kabanata = ? AND (term LIKE ? ESCAPE '\\' OR definition LIKE ? ESCAPE '\\')",
+      where: "is_deleted = 0 AND kabanata = ? AND (term LIKE ? ESCAPE '\\' OR definition LIKE ? ESCAPE '\\')",
       whereArgs: [kabanata, pattern, pattern],
       orderBy: 'term COLLATE NOCASE',
     );
@@ -624,11 +843,12 @@ class DatabaseHelper {
     final db = await database;
     final kabanataRows = await db.rawQuery(
       'SELECT DISTINCT kabanata FROM words '
-      'WHERE kabanata IS NOT NULL ORDER BY kabanata',
+      'WHERE is_deleted = 0 AND kabanata IS NOT NULL ORDER BY kabanata',
     );
     final partOfSpeechRows = await db.rawQuery(
       "SELECT DISTINCT part_of_speech FROM words "
-      "WHERE part_of_speech IS NOT NULL AND TRIM(part_of_speech) != '' "
+      "WHERE is_deleted = 0 AND part_of_speech IS NOT NULL "
+      "AND TRIM(part_of_speech) != '' "
       'ORDER BY part_of_speech COLLATE NOCASE',
     );
     return {
@@ -647,6 +867,7 @@ class DatabaseHelper {
     final db = await database;
     final conditions = <String>[];
     final arguments = <Object?>[];
+    conditions.add('is_deleted = 0');
     if (kabanata != null) {
       conditions.add('kabanata = ?');
       arguments.add(kabanata);
@@ -680,7 +901,7 @@ class DatabaseHelper {
   Future<Map<String, Object?>?> getWordOfTheDay() async {
     final db = await database;
     final countResult = await db.rawQuery(
-      'SELECT COUNT(*) AS count FROM words',
+      'SELECT COUNT(*) AS count FROM words WHERE is_deleted = 0',
     );
     final count = Sqflite.firstIntValue(countResult) ?? 0;
     if (count == 0) return null;
@@ -694,6 +915,7 @@ class DatabaseHelper {
     final dayOffset = ((dayNumber % count) + count) % count;
     final rows = await db.query(
       'words',
+      where: 'is_deleted = 0',
       orderBy: 'id',
       limit: 1,
       offset: dayOffset,
@@ -706,7 +928,7 @@ class DatabaseHelper {
     final updated = await db.update(
       'words',
       {'is_saved': saved ? 1 : 0},
-      where: 'id = ?',
+      where: 'id = ? AND is_deleted = 0',
       whereArgs: [id],
     );
     if (updated > 0) await _refreshRewards(db);
@@ -741,7 +963,7 @@ class DatabaseHelper {
     final db = await database;
     return db.query(
       'words',
-      where: 'is_saved = 1',
+      where: 'is_deleted = 0 AND is_saved = 1',
       orderBy: 'term COLLATE NOCASE',
     );
   }
@@ -894,6 +1116,8 @@ class DatabaseHelper {
       'questions': questions,
       'quiz_origin': quizOrigin.trim(),
       'created_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toIso8601String(),
+      'is_deleted': 0,
     });
   }
 
@@ -905,7 +1129,11 @@ class DatabaseHelper {
     final db = await database;
     return db.update(
       'quiz_drafts',
-      {'name': name.trim(), 'questions': questions},
+      {
+        'name': name.trim(),
+        'questions': questions,
+        'updated_at': DateTime.now().toIso8601String(),
+      },
       where: 'id = ?',
       whereArgs: [id],
     );
@@ -913,12 +1141,803 @@ class DatabaseHelper {
 
   Future<List<Map<String, Object?>>> getQuizDrafts() async {
     final db = await database;
-    return db.query('quiz_drafts', orderBy: 'created_at DESC, id DESC');
+    return db.query(
+      'quiz_drafts',
+      where: 'is_deleted = 0',
+      orderBy: 'created_at DESC, id DESC',
+    );
   }
 
   Future<int> deleteQuizDraft(int id) async {
     final db = await database;
     return db.delete('quiz_drafts', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<List<Map<String, Object?>>> getAnnouncements() async {
+    final db = await database;
+    return db.query(
+      'announcements',
+      where: 'is_deleted = 0',
+      orderBy: 'created_at DESC, id DESC',
+    );
+  }
+
+  Future<List<Map<String, Object?>>> getChapters() async {
+    final db = await database;
+    return db.query('chapters', where: 'is_deleted = 0', orderBy: 'number');
+  }
+
+  Future<RemoteSyncStatus> checkRemoteSync() async {
+    final isWindows = Platform.operatingSystem == 'windows';
+    if (!kIsWeb &&
+        !(Platform.isAndroid ||
+            Platform.isIOS ||
+            Platform.isMacOS ||
+            isWindows ||
+            Platform.isLinux)) {
+      return const RemoteSyncStatus(
+        available: false,
+        remoteVersion: 0,
+        localVersion: 0,
+        summary: '',
+        errorCode: 'unsupported-platform',
+      );
+    }
+
+    Future<RemoteSyncStatus> checkRemoteSyncRest() async {
+      final localVersion = await _getSyncLocalVersion();
+      final uri = Uri.https(
+        'firestore.googleapis.com',
+        '/v1/projects/talaadarna-admin/databases/(default)/documents/'
+            'app_meta/sync_state',
+        {'key': DefaultFirebaseOptions.currentPlatform.apiKey},
+      );
+      try {
+        final body = await _restGet(uri);
+        final decoded = jsonDecode(body);
+        if (decoded is! Map) {
+          throw const FormatException('Di-wasto ang sync metadata.');
+        }
+        final fields = decoded['fields'];
+        if (fields is! Map) {
+          throw const FormatException('Walang fields sa sync metadata.');
+        }
+        final remoteVersion =
+            _firestoreRestValue(fields['version']) as int? ?? 0;
+        final remoteUpdatedAt =
+            _firestoreRestValue(fields['updated_at']) as String?;
+        final summary =
+            (_firestoreRestValue(fields['summary']) as String?)?.trim() ?? '';
+        final remoteTime = remoteUpdatedAt == null
+            ? null
+            : DateTime.tryParse(remoteUpdatedAt)?.toUtc();
+        return RemoteSyncStatus(
+          available: remoteVersion > localVersion,
+          remoteVersion: remoteVersion,
+          localVersion: localVersion,
+          summary: summary,
+          remoteUpdatedAt: remoteTime,
+        );
+      } on http.ClientException catch (_) {
+        return RemoteSyncStatus(
+          available: false,
+          remoteVersion: 0,
+          localVersion: localVersion,
+          summary: '',
+          errorCode: 'network-request-failed',
+        );
+      } on SocketException catch (_) {
+        return RemoteSyncStatus(
+          available: false,
+          remoteVersion: 0,
+          localVersion: localVersion,
+          summary: '',
+          errorCode: 'network-request-failed',
+        );
+      } on HttpException catch (_) {
+        return RemoteSyncStatus(
+          available: false,
+          remoteVersion: 0,
+          localVersion: localVersion,
+          summary: '',
+          errorCode: 'unavailable',
+        );
+      } on FormatException catch (_) {
+        return RemoteSyncStatus(
+          available: false,
+          remoteVersion: 0,
+          localVersion: localVersion,
+          summary: '',
+          errorCode: 'invalid-response',
+        );
+      }
+    }
+
+    if (!kIsWeb &&
+        (Platform.operatingSystem == 'windows' || Platform.isLinux)) {
+      return checkRemoteSyncRest();
+    }
+
+    final localVersion = await _getSyncLocalVersion();
+    try {
+      final snapshot = await FirebaseFirestore.instance
+          .doc('app_meta/sync_state')
+          .get(const GetOptions(source: Source.server));
+      final data = snapshot.data();
+      final remoteVersion = (data?['version'] as num?)?.toInt() ?? 0;
+      final remoteUpdatedAt = data?['updated_at'];
+      final remoteTime = remoteUpdatedAt is Timestamp
+          ? remoteUpdatedAt.toDate().toUtc()
+          : null;
+      final summary = (data?['summary'] as String?)?.trim() ?? '';
+      return RemoteSyncStatus(
+        available: remoteVersion > localVersion,
+        remoteVersion: remoteVersion,
+        localVersion: localVersion,
+        summary: summary,
+        remoteUpdatedAt: remoteTime,
+      );
+    } on FirebaseException catch (error) {
+      return RemoteSyncStatus(
+        available: false,
+        remoteVersion: 0,
+        localVersion: localVersion,
+        summary: '',
+        errorCode: error.code,
+      );
+    }
+  }
+
+  Future<RemoteSyncResult> syncRemoteChanges() async {
+    final status = await checkRemoteSync();
+    if (status.errorCode != null) {
+      throw FirebaseException(
+        plugin: 'cloud_firestore',
+        code: status.errorCode!,
+        message: 'Hindi ma-check ang remote sync.',
+      );
+    }
+    if (!status.available) {
+      return RemoteSyncResult(
+        changedRows: 0,
+        version: status.localVersion,
+        summary: 'Walang bagong update.',
+        announcementChangedRows: 0,
+      );
+    }
+    final remoteUpdatedAt = status.remoteUpdatedAt;
+    if (remoteUpdatedAt == null) {
+      throw StateError('Walang updated_at sa app_meta/sync_state.');
+    }
+
+    final lastSyncedAt = await _getSyncLastSyncedAt();
+    final results = await Future.wait([
+      _loadRemoteDelta('words', lastSyncedAt),
+      _loadRemoteDelta('quizzes', lastSyncedAt),
+      _loadRemoteDelta('announcements', lastSyncedAt),
+      _loadRemoteDelta('chapters', lastSyncedAt),
+    ]);
+    final wordRows = results[0];
+    final quizRows = results[1];
+    final announcementRows = results[2];
+    final chapterRows = results[3];
+    final downloadedImages = await _downloadNewWordImages(wordRows);
+    final downloadedAudio = await _downloadNewWordAudio(wordRows);
+    final downloadedChapterImages = await _downloadChapterImages(chapterRows);
+
+    final db = await database;
+    var changedRows = 0;
+    var announcementChangedRows = 0;
+    await db.transaction((transaction) async {
+      for (final row in wordRows) {
+        changedRows += await _applyRemoteWord(
+          transaction,
+          row,
+          downloadedImages,
+          downloadedAudio,
+        );
+      }
+      for (final row in quizRows) {
+        changedRows += await _applyRemoteQuiz(transaction, row);
+      }
+      for (final row in announcementRows) {
+        final applied = await _applyRemoteAnnouncement(transaction, row);
+        changedRows += applied;
+        announcementChangedRows += applied;
+      }
+      for (final row in chapterRows) {
+        changedRows += await _applyRemoteChapter(
+          transaction,
+          row,
+          downloadedChapterImages,
+        );
+      }
+      await _setSyncSettings(
+        transaction,
+        version: status.remoteVersion,
+        lastSyncedAt: remoteUpdatedAt,
+      );
+    });
+
+    return RemoteSyncResult(
+      changedRows: changedRows,
+      version: status.remoteVersion,
+      summary: status.summary.isEmpty
+          ? 'Na-sync ang mga bagong update.'
+          : status.summary,
+      announcementChangedRows: announcementChangedRows,
+    );
+  }
+
+  Future<int> _getSyncLocalVersion() async {
+    final db = await database;
+    final rows = await db.query(
+      'app_settings',
+      columns: ['setting_value'],
+      where: 'setting_key = ?',
+      whereArgs: ['sync_local_version'],
+      limit: 1,
+    );
+    final value = rows.isEmpty ? null : rows.first['setting_value'] as String?;
+    return int.tryParse(value ?? '') ?? 0;
+  }
+
+  Future<DateTime> _getSyncLastSyncedAt() async {
+    final db = await database;
+    final rows = await db.query(
+      'app_settings',
+      columns: ['setting_value'],
+      where: 'setting_key = ?',
+      whereArgs: ['sync_last_synced_at'],
+      limit: 1,
+    );
+    final value = rows.isEmpty ? null : rows.first['setting_value'] as String?;
+    final parsed = value == null || value.isEmpty
+        ? null
+        : DateTime.tryParse(value)?.toUtc();
+    return parsed ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+  }
+
+  Future<void> _setSyncSettings(
+    Transaction transaction, {
+    required int version,
+    required DateTime lastSyncedAt,
+  }) async {
+    await transaction.insert('app_settings', {
+      'setting_key': 'sync_local_version',
+      'setting_value': version.toString(),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    await transaction.insert('app_settings', {
+      'setting_key': 'sync_last_synced_at',
+      'setting_value': lastSyncedAt.toUtc().toIso8601String(),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<List<Map<String, Object?>>> _loadRemoteDelta(
+    String collectionName,
+    DateTime lastSyncedAt,
+  ) async {
+    if (!kIsWeb &&
+        (Platform.operatingSystem == 'windows' || Platform.isLinux)) {
+      return _loadRemoteDeltaRest(collectionName, lastSyncedAt);
+    }
+    final snapshot = await FirebaseFirestore.instance
+        .collection(collectionName)
+        .where('updated_at', isGreaterThan: Timestamp.fromDate(lastSyncedAt))
+        .orderBy('updated_at')
+        .get(const GetOptions(source: Source.server));
+    return snapshot.docs
+        .map(
+          (document) => <String, Object?>{
+            'firestore_id': document.id,
+            ...Map<String, Object?>.from(document.data()),
+          },
+        )
+        .toList();
+  }
+
+  Future<List<Map<String, Object?>>> _loadRemoteDeltaRest(
+    String collectionName,
+    DateTime lastSyncedAt,
+  ) async {
+    final uri = Uri.https(
+      'firestore.googleapis.com',
+      '/v1/projects/talaadarna-admin/databases/(default)/documents:runQuery',
+      {'key': DefaultFirebaseOptions.currentPlatform.apiKey},
+    );
+    final requestBody = jsonEncode({
+      'structuredQuery': {
+        'from': [
+          {'collectionId': collectionName},
+        ],
+        'where': {
+          'fieldFilter': {
+            'field': {'fieldPath': 'updated_at'},
+            'op': 'GREATER_THAN',
+            'value': {'timestampValue': lastSyncedAt.toUtc().toIso8601String()},
+          },
+        },
+        'orderBy': [
+          {
+            'field': {'fieldPath': 'updated_at'},
+            'direction': 'ASCENDING',
+          },
+        ],
+      },
+    });
+    final body = await _restPost(uri, requestBody);
+    final decoded = jsonDecode(body);
+    if (decoded is! List) {
+      throw const FormatException('Di-wasto ang Firestore delta response.');
+    }
+    return decoded
+        .whereType<Map>()
+        .map((entry) {
+          final document = entry['document'];
+          if (document is! Map) return null;
+          final name = document['name'];
+          final fields = document['fields'];
+          if (name is! String || fields is! Map) return null;
+          final parsed = <String, Object?>{
+            'firestore_id': name.split('/').last,
+          };
+          for (final field in fields.entries) {
+            if (field.key is String) {
+              parsed[field.key as String] = _firestoreRestValue(field.value);
+            }
+          }
+          return parsed;
+        })
+        .whereType<Map<String, Object?>>()
+        .toList();
+  }
+
+  Object? _firestoreRestValue(Object? value) {
+    if (value is! Map) return null;
+    if (value.containsKey('stringValue')) return value['stringValue'];
+    if (value.containsKey('integerValue')) {
+      return int.tryParse(value['integerValue'].toString());
+    }
+    if (value.containsKey('doubleValue')) {
+      return double.tryParse(value['doubleValue'].toString());
+    }
+    if (value.containsKey('booleanValue')) return value['booleanValue'];
+    if (value.containsKey('timestampValue')) return value['timestampValue'];
+    if (value.containsKey('nullValue')) return null;
+    if (value.containsKey('mapValue')) {
+      final map = value['mapValue'];
+      if (map is! Map) return null;
+      final fields = map['fields'];
+      if (fields is! Map) return <String, Object?>{};
+      return <String, Object?>{
+        for (final entry in fields.entries)
+          if (entry.key is String)
+            entry.key as String: _firestoreRestValue(entry.value),
+      };
+    }
+    if (value.containsKey('arrayValue')) {
+      final array = value['arrayValue'];
+      if (array is! Map) return const <Object?>[];
+      final values = array['values'];
+      if (values is! List) return const <Object?>[];
+      return values.map(_firestoreRestValue).toList();
+    }
+    return null;
+  }
+
+  Future<Map<int, String>> _downloadNewWordImages(
+    List<Map<String, Object?>> rows,
+  ) async {
+    final downloaded = <int, String>{};
+    final db = await database;
+    final directory = await getApplicationDocumentsDirectory();
+    final imageDirectory = Directory(join(directory.path, 'synced_images'));
+    await imageDirectory.create(recursive: true);
+
+    for (final row in rows) {
+      if (row['is_deleted'] == true) continue;
+      final imageUrl = row['image_url'] as String?;
+      if (imageUrl == null || imageUrl.trim().isEmpty) continue;
+      final id = _remoteId(row);
+      final existing = await db.query(
+        'words',
+        columns: ['image_url', 'image_path'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      final existingPath = existing.isEmpty
+          ? null
+          : existing.first['image_path'] as String?;
+      if ((existing.isEmpty ? null : existing.first['image_url']) == imageUrl &&
+          existingPath != null &&
+          existingPath.isNotEmpty &&
+          await File(existingPath).exists()) {
+        downloaded[id] = existingPath;
+        continue;
+      }
+
+      final pathSegments = Uri.parse(imageUrl).pathSegments;
+      final sourceName = pathSegments.isEmpty ? 'image' : pathSegments.last;
+      final safeName = sourceName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+      final file = File(join(imageDirectory.path, 'word_${id}_$safeName'));
+      final imageUri = Uri.parse(imageUrl);
+      if (Platform.operatingSystem == 'windows') {
+        await _windowsCurlDownload(imageUri, file, fileLabel: 'larawan');
+      } else {
+        final response = await http
+            .get(imageUri)
+            .timeout(const Duration(seconds: 30));
+        if (response.statusCode != 200) {
+          throw HttpException(
+            'Hindi ma-download ang larawan (${response.statusCode}).',
+            uri: imageUri,
+          );
+        }
+        await file.writeAsBytes(response.bodyBytes, flush: true);
+      }
+      downloaded[id] = file.path;
+    }
+    return downloaded;
+  }
+
+  Future<Map<int, String>> _downloadNewWordAudio(
+    List<Map<String, Object?>> rows,
+  ) async {
+    final downloaded = <int, String>{};
+    final db = await database;
+    final directory = await getApplicationDocumentsDirectory();
+    final audioDirectory = Directory(join(directory.path, 'audio'));
+    await audioDirectory.create(recursive: true);
+
+    for (final row in rows) {
+      final id = _remoteId(row);
+      final audioFile = File(join(audioDirectory.path, '$id.mp3'));
+      final existing = await db.query(
+        'words',
+        columns: ['audio_url', 'local_audio_path'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      final existingAudioUrl = existing.isEmpty
+          ? null
+          : existing.first['audio_url'] as String?;
+      final existingAudioPath = existing.isEmpty
+          ? null
+          : existing.first['local_audio_path'] as String?;
+      final audioUrl = (row['audio_url'] as String?)?.trim() ?? '';
+
+      if (row['is_deleted'] == true || audioUrl.isEmpty) {
+        final pathsToDelete = {
+          audioFile.path,
+          if (existingAudioPath != null && existingAudioPath.isNotEmpty)
+            existingAudioPath,
+        };
+        for (final path in pathsToDelete) {
+          final file = File(path);
+          if (await file.exists()) await file.delete();
+        }
+        downloaded[id] = '';
+        continue;
+      }
+
+      if (existingAudioUrl == audioUrl) {
+        final candidates = [
+          if (existingAudioPath != null && existingAudioPath.isNotEmpty)
+            existingAudioPath,
+          audioFile.path,
+        ];
+        for (final path in candidates) {
+          if (await File(path).exists()) {
+            downloaded[id] = path;
+            break;
+          }
+        }
+        if (downloaded.containsKey(id)) continue;
+      }
+
+      final audioUri = Uri.parse(audioUrl);
+      if (!const ['http', 'https'].contains(audioUri.scheme) ||
+          audioUri.host.isEmpty) {
+        throw FormatException('Di-wasto ang audio URL para sa salita $id.');
+      }
+      final temporaryFile = File('${audioFile.path}.download');
+      try {
+        if (Platform.operatingSystem == 'windows') {
+          await _windowsCurlDownload(
+            audioUri,
+            temporaryFile,
+            fileLabel: 'audio',
+          );
+        } else {
+          final response = await http
+              .get(audioUri)
+              .timeout(const Duration(seconds: 30));
+          if (response.statusCode != 200) {
+            throw HttpException(
+              'Hindi ma-download ang audio (${response.statusCode}).',
+              uri: audioUri,
+            );
+          }
+          if (response.bodyBytes.isEmpty) {
+            throw HttpException('Walang laman ang audio file.', uri: audioUri);
+          }
+          await temporaryFile.writeAsBytes(response.bodyBytes, flush: true);
+        }
+        if (!await temporaryFile.exists() ||
+            await temporaryFile.length() == 0) {
+          throw HttpException('Walang laman ang audio file.', uri: audioUri);
+        }
+        if (await audioFile.exists()) await audioFile.delete();
+        await temporaryFile.rename(audioFile.path);
+      } finally {
+        if (await temporaryFile.exists()) await temporaryFile.delete();
+      }
+
+      if (existingAudioPath != null &&
+          existingAudioPath.isNotEmpty &&
+          existingAudioPath != audioFile.path) {
+        final previousFile = File(existingAudioPath);
+        if (await previousFile.exists()) await previousFile.delete();
+      }
+      downloaded[id] = audioFile.path;
+    }
+    return downloaded;
+  }
+
+  Future<Map<int, String>> _downloadChapterImages(
+    List<Map<String, Object?>> rows,
+  ) async {
+    final downloaded = <int, String>{};
+    final db = await database;
+    final directory = await getApplicationDocumentsDirectory();
+    final imageDirectory = Directory(join(directory.path, 'synced_images'));
+    await imageDirectory.create(recursive: true);
+
+    for (final row in rows) {
+      if (row['is_deleted'] == true) continue;
+      final imageUrl = row['image_url'] as String?;
+      if (imageUrl == null || imageUrl.trim().isEmpty) continue;
+      final number = _remoteId(row);
+      final existing = await db.query(
+        'chapters',
+        columns: ['image_url', 'image_path'],
+        where: 'number = ?',
+        whereArgs: [number],
+        limit: 1,
+      );
+      final existingPath = existing.isEmpty
+          ? null
+          : existing.first['image_path'] as String?;
+      if ((existing.isEmpty ? null : existing.first['image_url']) == imageUrl &&
+          existingPath != null &&
+          existingPath.isNotEmpty &&
+          await File(existingPath).exists()) {
+        downloaded[number] = existingPath;
+        continue;
+      }
+
+      final imageUri = Uri.parse(imageUrl);
+      final pathSegments = imageUri.pathSegments;
+      final sourceName = pathSegments.isEmpty ? 'chapter' : pathSegments.last;
+      final safeName = sourceName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+      final file = File(
+        join(imageDirectory.path, 'chapter_${number}_$safeName'),
+      );
+      if (Platform.operatingSystem == 'windows') {
+        await _windowsCurlDownload(imageUri, file, fileLabel: 'larawan');
+      } else {
+        final response = await http
+            .get(imageUri)
+            .timeout(const Duration(seconds: 30));
+        if (response.statusCode != 200) {
+          throw HttpException(
+            'Hindi ma-download ang larawan (${response.statusCode}).',
+            uri: imageUri,
+          );
+        }
+        await file.writeAsBytes(response.bodyBytes, flush: true);
+      }
+      downloaded[number] = file.path;
+    }
+    return downloaded;
+  }
+
+  Future<int> _applyRemoteWord(
+    Transaction transaction,
+    Map<String, Object?> row,
+    Map<int, String> downloadedImages,
+    Map<int, String> downloadedAudio,
+  ) async {
+    final id = _remoteId(row);
+    final updatedAt = _remoteTimestamp(row['updated_at']);
+    final deleted = row['is_deleted'] == true;
+    if (deleted) {
+      return await transaction.update(
+        'words',
+        {
+          'is_deleted': 1,
+          'local_audio_path': null,
+          'updated_at': updatedAt.toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    }
+
+    final existing = await transaction.query(
+      'words',
+      columns: ['is_saved'],
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    final imageUrl = (row['image_url'] as String?)?.trim() ?? '';
+    final imagePath =
+        downloadedImages[id] ?? (row['image_path'] as String?)?.trim() ?? '';
+    final audioUrl = (row['audio_url'] as String?)?.trim() ?? '';
+    final localAudioPath = downloadedAudio[id] ?? '';
+    await transaction.insert('words', {
+      'id': id,
+      'term': row['term'] as String,
+      'definition': row['definition'] as String,
+      'kabanata': row['kabanata'] as int?,
+      'part_of_speech': row['part_of_speech'] as String?,
+      'synonyms': row['synonyms'] as String?,
+      'antonyms': row['antonyms'] as String?,
+      'sample_sentence': row['sample_sentence'] as String?,
+      'image_path': imagePath,
+      'image_url': imageUrl,
+      'audio_url': audioUrl.isEmpty ? null : audioUrl,
+      'local_audio_path': localAudioPath.isEmpty ? null : localAudioPath,
+      'is_saved':
+          (existing.isEmpty ? null : existing.first['is_saved'] as int?) ??
+          ((row['is_saved'] as num?)?.toInt() ?? 0),
+      'updated_at': updatedAt.toIso8601String(),
+      'is_deleted': 0,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    return 1;
+  }
+
+  Future<int> _applyRemoteChapter(
+    Transaction transaction,
+    Map<String, Object?> row,
+    Map<int, String> downloadedImages,
+  ) async {
+    final number = _remoteId(row);
+    final updatedAt = _remoteTimestamp(row['updated_at']);
+    final deleted = row['is_deleted'] == true;
+    if (deleted) {
+      return await transaction.update(
+        'chapters',
+        {'is_deleted': 1, 'updated_at': updatedAt.toIso8601String()},
+        where: 'number = ? AND is_deleted = 0',
+        whereArgs: [number],
+      );
+    }
+    final imageUrl = (row['image_url'] as String?)?.trim() ?? '';
+    final title = row['title'] as String;
+    final description = row['description'] as String;
+    final existing = await transaction.query(
+      'chapters',
+      columns: [
+        'title',
+        'description',
+        'image_url',
+        'updated_at',
+        'is_deleted',
+      ],
+      where: 'number = ?',
+      whereArgs: [number],
+      limit: 1,
+    );
+    final existingChapter = existing.isEmpty ? null : existing.first;
+    final hasContentChanged =
+        existingChapter == null ||
+        existingChapter['title'] != title ||
+        existingChapter['description'] != description ||
+        ((existingChapter['image_url'] as String?)?.trim() ?? '') != imageUrl ||
+        existingChapter['updated_at'] != updatedAt.toIso8601String() ||
+        (existingChapter['is_deleted'] as int? ?? 0) != 0;
+    await transaction.insert('chapters', {
+      'number': number,
+      'title': title,
+      'description': description,
+      'image_url': imageUrl,
+      'image_path': downloadedImages[number] ?? '',
+      'updated_at': updatedAt.toIso8601String(),
+      'is_deleted': 0,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    return hasContentChanged ? 1 : 0;
+  }
+
+  Future<int> _applyRemoteQuiz(
+    Transaction transaction,
+    Map<String, Object?> row,
+  ) async {
+    final id = _remoteId(row);
+    final updatedAt = _remoteTimestamp(row['updated_at']);
+    final deleted = row['is_deleted'] == true;
+    if (deleted) {
+      return await transaction.update(
+        'quiz_drafts',
+        {'is_deleted': 1, 'updated_at': updatedAt.toIso8601String()},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    }
+    final createdAt = row['created_at'] is Timestamp
+        ? (row['created_at'] as Timestamp).toDate().toUtc()
+        : row['created_at'] is String
+        ? _remoteTimestamp(row['created_at'])
+        : updatedAt;
+    await transaction.insert('quiz_drafts', {
+      'id': id,
+      'name': row['name'] as String,
+      'mode': row['mode'] as String,
+      'source': row['source'] as String,
+      'kabanata_number': row['kabanata_number'] as int?,
+      'questions': row['questions'] as String,
+      'quiz_origin': 'admin',
+      'created_at': createdAt.toIso8601String(),
+      'updated_at': updatedAt.toIso8601String(),
+      'is_deleted': 0,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    return 1;
+  }
+
+  Future<int> _applyRemoteAnnouncement(
+    Transaction transaction,
+    Map<String, Object?> row,
+  ) async {
+    final id = _remoteId(row);
+    final updatedAt = _remoteTimestamp(row['updated_at']);
+    final deleted = row['is_deleted'] == true;
+    if (deleted) {
+      return await transaction.update(
+        'announcements',
+        {'is_deleted': 1, 'updated_at': updatedAt.toIso8601String()},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    }
+    final createdAt = row['created_at'] is Timestamp
+        ? (row['created_at'] as Timestamp).toDate().toUtc()
+        : row['created_at'] is String
+        ? _remoteTimestamp(row['created_at'])
+        : updatedAt;
+    await transaction.insert('announcements', {
+      'id': id,
+      'title': row['title'] as String,
+      'body': row['body'] as String,
+      'type': row['type'] as String,
+      'created_at': createdAt.toIso8601String(),
+      'updated_at': updatedAt.toIso8601String(),
+      'is_deleted': 0,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    return 1;
+  }
+
+  int _remoteId(Map<String, Object?> row) {
+    final id = row['id'];
+    if (id is int) return id;
+    if (id is num) return id.toInt();
+    final firestoreId = row['firestore_id'] as String?;
+    final parsed = int.tryParse(firestoreId ?? '');
+    if (parsed == null) {
+      throw FormatException('Di-wasto ang remote id: $firestoreId');
+    }
+    return parsed;
+  }
+
+  DateTime _remoteTimestamp(Object? value) {
+    if (value is Timestamp) return value.toDate().toUtc();
+    if (value is String) {
+      final parsed = DateTime.tryParse(value);
+      if (parsed != null) return parsed.toUtc();
+    }
+    throw FormatException('Di-wasto ang remote updated_at.');
   }
 
   Future<Map<String, Object?>> getGrowthStats() async {

@@ -6,6 +6,7 @@ import '../../app/themes/app_colors.dart';
 import '../../data/database_helper.dart';
 import '../pilak/pilak_service.dart';
 import '../../services/app_feedback.dart';
+import '../../services/delta_sync_service.dart';
 import '../../widgets/adarna_image_background.dart';
 import '../../widgets/frosted_dropdown_menu.dart';
 import '../../widgets/frosted_glass.dart';
@@ -75,6 +76,15 @@ class _ActivitiesScreenState extends State<ActivitiesScreen>
   void _reload() {
     _activities = DatabaseHelper.instance.getActivities();
     _quizDrafts = DatabaseHelper.instance.getQuizDrafts();
+  }
+
+  Future<void> _refresh() async {
+    await DeltaSyncService.instance.syncFromPull();
+    setState(_reload);
+    await Future.wait<void>([
+      _activities.then<void>((_) {}),
+      _quizDrafts.then<void>((_) {}),
+    ]);
   }
 
   bool _matchesQuizSource(Map<String, Object?> item) =>
@@ -544,24 +554,37 @@ class _ActivitiesScreenState extends State<ActivitiesScreen>
         icon: const Icon(Icons.play_arrow_rounded),
       ),
       title: Text(
-        quizModeLabelFromValue(draft['name'] as String),
+        draft['name'] as String,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          color: AppColors.midnight,
+          fontSize: 17,
+          fontWeight: FontWeight.w800,
+        ),
       ),
       subtitle: Text(
-        '${_quizModeLabel(draft['mode'] as String)} · '
-        '${_quizSourceLabel(draft['source'] as String)}',
+        _quizModeLabel(draft['mode'] as String),
+        style: const TextStyle(
+          color: AppColors.sapphire,
+          fontWeight: FontWeight.w600,
+        ),
       ),
-      trailing: PopupMenuButton<String>(
-        onSelected: (action) {
-          if (action == 'edit') _editQuizDraft(draft);
-          if (action == 'delete') _deleteQuizDraft(draft);
-        },
-        itemBuilder: (context) => const [
-          PopupMenuItem(value: 'edit', child: Text('I-edit ang pagsusulit')),
-          PopupMenuItem(value: 'delete', child: Text('Burahin')),
-        ],
-      ),
+      trailing: (draft['quiz_origin'] as String? ?? 'user') == 'admin'
+          ? null
+          : PopupMenuButton<String>(
+              onSelected: (action) {
+                if (action == 'edit') _editQuizDraft(draft);
+                if (action == 'delete') _deleteQuizDraft(draft);
+              },
+              itemBuilder: (context) => const [
+                PopupMenuItem(
+                  value: 'edit',
+                  child: Text('I-edit ang pagsusulit'),
+                ),
+                PopupMenuItem(value: 'delete', child: Text('Burahin')),
+              ],
+            ),
       onTap: () => _resumeQuizDraft(draft),
     ),
   );
@@ -571,6 +594,8 @@ class _ActivitiesScreenState extends State<ActivitiesScreen>
     final maxScore = activity['max_score'] as int? ?? 100;
     final isQuiz =
         activity['is_quiz'] == 1 || _quizClassification(activity) != null;
+    final isAdminQuiz =
+        isQuiz && (activity['quiz_origin'] as String? ?? 'user') == 'admin';
     return Card(
       color: AppColors.parchment.withValues(alpha: 0.94),
       shape: RoundedRectangleBorder(
@@ -598,36 +623,46 @@ class _ActivitiesScreenState extends State<ActivitiesScreen>
           ),
         ),
         title: Text(
-          quizModeLabelFromValue(activity['type'] as String? ?? 'Gawain'),
+          activity['type'] as String? ?? 'Gawain',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: AppColors.midnight,
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+          ),
         ),
         subtitle: Text(
-          '$score / $maxScore puntos · '
-          '${_formatDate(activity['date'] as String?)}',
+          isQuiz
+              ? '${_quizModeLabel(_quizClassification(activity) ?? '')} · '
+                    '$score / $maxScore puntos'
+              : '$score / $maxScore puntos · '
+                    '${_formatDate(activity['date'] as String?)}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
-        trailing: PopupMenuButton<String>(
-          onSelected: (action) {
-            if (action == 'edit') {
-              if (isQuiz) {
-                _editQuizActivity(activity);
-              } else {
-                _openForm(activity: activity);
-              }
-            } else if (action == 'delete') {
-              _deleteActivity(activity);
-            }
-          },
-          itemBuilder: (context) => [
-            PopupMenuItem(
-              value: 'edit',
-              child: Text(isQuiz ? 'I-edit ang pagsusulit' : 'Baguhin'),
-            ),
-            const PopupMenuItem(value: 'delete', child: Text('Burahin')),
-          ],
-        ),
+        trailing: isAdminQuiz
+            ? null
+            : PopupMenuButton<String>(
+                onSelected: (action) {
+                  if (action == 'edit') {
+                    if (isQuiz) {
+                      _editQuizActivity(activity);
+                    } else {
+                      _openForm(activity: activity);
+                    }
+                  } else if (action == 'delete') {
+                    _deleteActivity(activity);
+                  }
+                },
+                itemBuilder: (context) => [
+                  PopupMenuItem(
+                    value: 'edit',
+                    child: Text(isQuiz ? 'I-edit ang pagsusulit' : 'Baguhin'),
+                  ),
+                  const PopupMenuItem(value: 'delete', child: Text('Burahin')),
+                ],
+              ),
         onTap: isQuiz ? null : () => _openForm(activity: activity),
       ),
     );
@@ -1419,8 +1454,14 @@ class _ActivitiesScreenState extends State<ActivitiesScreen>
                     return TabBarView(
                       controller: _tabController,
                       children: [
-                        _buildDraftsTab(draftsSnapshot.data!),
-                        _buildHistoryTab(activities),
+                        MagneticRefreshIndicator(
+                          onRefresh: _refresh,
+                          child: _buildDraftsTab(draftsSnapshot.data!),
+                        ),
+                        MagneticRefreshIndicator(
+                          onRefresh: _refresh,
+                          child: _buildHistoryTab(activities),
+                        ),
                       ],
                     );
                   },

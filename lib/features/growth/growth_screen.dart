@@ -2,6 +2,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/themes/app_colors.dart';
+import '../../services/delta_sync_service.dart';
 import '../../widgets/frosted_glass.dart';
 import '../../widgets/pilak_icon.dart';
 import 'analytics_service.dart';
@@ -25,6 +26,7 @@ class _GrowthScreenState extends State<GrowthScreen> {
   void _reload() => _analytics = AnalyticsService.instance.load();
 
   Future<void> _refresh() async {
+    await DeltaSyncService.instance.syncFromPull();
     setState(_reload);
     try {
       await _analytics;
@@ -98,76 +100,79 @@ class _GrowthScreenState extends State<GrowthScreen> {
           icon: const Icon(Icons.info_outline),
         ),
       ),
-      body: MagneticRefreshIndicator(
-        onRefresh: _refresh,
-        child: FutureBuilder<GrowthAnalytics>(
-          future: _analytics,
-          builder: (context, snapshot) {
-            if (snapshot.hasError) {
-              return _buildMessageView(
-                Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Text(
-                    'Hindi mabuksan ang pagsusuri ng pag-unlad: ${snapshot.error}',
-                  ),
+      body: FutureBuilder<GrowthAnalytics>(
+        future: _analytics,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return _buildMessageView(
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: Text(
+                  'Hindi mabuksan ang pagsusuri ng pag-unlad: ${snapshot.error}',
                 ),
-              );
-            }
-            if (!snapshot.hasData) {
-              return _buildMessageView(
-                const Center(child: CircularProgressIndicator()),
-              );
-            }
-            final analytics = snapshot.data!;
-            return DefaultTabController(
-              length: 2,
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: AppColors.midnight.withValues(alpha: 0.62),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: AppColors.gold.withValues(alpha: 0.72),
-                        ),
-                      ),
-                      child: const TabBar(
-                        labelColor: Color(0xFFFFF8E7),
-                        unselectedLabelColor: Color(0xFFFFD978),
-                        labelPadding: EdgeInsets.symmetric(horizontal: 4),
-                        labelStyle: TextStyle(
-                          fontSize: 12,
-                          height: 1.1,
-                          fontWeight: FontWeight.w700,
-                        ),
-                        unselectedLabelStyle: TextStyle(
-                          fontSize: 12,
-                          height: 1.1,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        indicatorColor: AppColors.gold,
-                        tabs: [
-                          Tab(text: 'Mga Pagsusulit'),
-                          Tab(text: 'Pagbasa at mga Gawain'),
-                        ],
+              ),
+            );
+          }
+          if (!snapshot.hasData) {
+            return _buildMessageView(
+              const Center(child: CircularProgressIndicator()),
+            );
+          }
+          final analytics = snapshot.data!;
+          return DefaultTabController(
+            length: 2,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: AppColors.midnight.withValues(alpha: 0.62),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: AppColors.gold.withValues(alpha: 0.72),
                       ),
                     ),
-                  ),
-                  Expanded(
-                    child: TabBarView(
-                      children: [
-                        _QuizAnalytics(analytics: analytics),
-                        _ReadingAnalytics(analytics: analytics),
+                    child: const TabBar(
+                      labelColor: Color(0xFFFFF8E7),
+                      unselectedLabelColor: Color(0xFFFFD978),
+                      labelPadding: EdgeInsets.symmetric(horizontal: 4),
+                      labelStyle: TextStyle(
+                        fontSize: 12,
+                        height: 1.1,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      unselectedLabelStyle: TextStyle(
+                        fontSize: 12,
+                        height: 1.1,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      indicatorColor: AppColors.gold,
+                      tabs: [
+                        Tab(text: 'Mga Pagsusulit'),
+                        Tab(text: 'Pagbasa at mga Gawain'),
                       ],
                     ),
                   ),
-                ],
-              ),
-            );
-          },
-        ),
+                ),
+                Expanded(
+                  child: TabBarView(
+                    children: [
+                      MagneticRefreshIndicator(
+                        onRefresh: _refresh,
+                        child: _QuizAnalytics(analytics: analytics),
+                      ),
+                      MagneticRefreshIndicator(
+                        onRefresh: _refresh,
+                        child: _ReadingAnalytics(analytics: analytics),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }

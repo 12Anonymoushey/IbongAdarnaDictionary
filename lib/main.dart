@@ -5,6 +5,7 @@ import 'dart:ui';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
@@ -20,7 +21,11 @@ import 'features/growth/growth_screen.dart';
 import 'features/pilak/pilak_marketplace_screen.dart';
 import 'features/pilak/pilak_product.dart';
 import 'features/pilak/pilak_service.dart';
+import 'app/themes/adarna_loading.dart';
+import 'services/delta_sync_service.dart';
+import 'firebase_options.dart';
 import 'services/app_feedback.dart';
+import 'services/sound_effects_layer.dart';
 import 'widgets/dictionary_bar.dart';
 import 'widgets/dictionary_drawer.dart';
 import 'widgets/adarna_image_background.dart';
@@ -29,14 +34,20 @@ import 'widgets/word_flash_card_border_painter.dart';
 
 final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>();
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb || Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
+  }
   if (kIsWeb) {
     databaseFactory = databaseFactoryFfiWeb;
   } else if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
   }
+  unawaited(DeltaSyncService.instance.autoSync());
   runApp(const IbongAdarnaApp());
 }
 
@@ -50,28 +61,70 @@ class IbongAdarnaApp extends StatelessWidget {
       valueListenable: service.activeThemeIdListenable,
       builder: (context, themeId, _) => MaterialApp(
         navigatorKey: _rootNavigatorKey,
-        scaffoldMessengerKey: AppFeedback.scaffoldMessengerKey,
         title: 'TalaAdarna',
         debugShowCheckedModeBanner: false,
         theme: _buildAppTheme(themeId),
         home: const SplashScreen(),
-        builder: (context, navigator) => ListenableBuilder(
-          listenable: service,
-          child: navigator,
-          builder: (context, navigator) => Stack(
-            fit: StackFit.expand,
-            children: [
-              ?navigator,
-              if (service.adarnaModeEnabled || service.adarnaHearts < 3)
-                Positioned(
-                  right: 12,
-                  bottom: MediaQuery.paddingOf(context).bottom + 88,
-                  child: _AdarnaHeartHud(
-                    hearts: service.adarnaHearts,
-                    isModeEnabled: service.adarnaModeEnabled,
-                  ),
+        builder: (context, navigator) => SoundScaffoldMessenger(
+          key: AppFeedback.scaffoldMessengerKey,
+          child: SoundEffectsLayer(
+            child: ValueListenableBuilder<bool>(
+              valueListenable: DeltaSyncService.instance.showBlockingOverlay,
+              builder: (context, showOverlay, _) => ListenableBuilder(
+                listenable: service,
+                child: navigator,
+                builder: (context, navigator) => Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ?navigator,
+                    if (showOverlay)
+                      Positioned.fill(
+                        child: AbsorbPointer(
+                          absorbing: true,
+                          child: BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                            child: ColoredBox(
+                              color: AppColors.midnight.withValues(alpha: 0.38),
+                              child: Center(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const SizedBox(
+                                      width: 150,
+                                      height: 150,
+                                      child: AdarnaLoadingScreen(),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      'Inu-update ang TalaAdarna...',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleMedium
+                                          ?.copyWith(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (service.adarnaModeEnabled || service.adarnaHearts < 3)
+                      Positioned(
+                        right: 12,
+                        bottom: MediaQuery.paddingOf(context).bottom + 88,
+                        child: _AdarnaHeartHud(
+                          hearts: service.adarnaHearts,
+                          isModeEnabled: service.adarnaModeEnabled,
+                        ),
+                      ),
+                  ],
                 ),
-            ],
+              ),
+            ),
           ),
         ),
       ),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../data/database_helper.dart';
+import '../../services/delta_sync_service.dart';
 import '../../widgets/frosted_glass.dart';
 import '../growth/analytics_service.dart';
 import '../pilak/pilak_service.dart';
@@ -27,6 +28,7 @@ class _SavesScreenState extends State<SavesScreen> {
   }
 
   Future<void> _refresh() async {
+    await DeltaSyncService.instance.syncFromPull();
     setState(_reload);
     try {
       await _savedWords;

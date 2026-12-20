@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '/app/themes/adarna_loading.dart';
 //curved SHane
 import '/app/themes/curved_bottom_shape.dart';
 import '/features/pilak/pilak_service.dart';
+import '/data/database_helper.dart';
+import '/services/app_feedback.dart';
+import '/services/delta_sync_service.dart';
 
 import 'package:flutter_svg/flutter_svg.dart';
 
@@ -23,12 +28,47 @@ class DictionaryBar extends StatefulWidget implements PreferredSizeWidget {
 }
 
 class _DictionaryBarState extends State<DictionaryBar> {
+  List<Map<String, Object?>> _announcements = [];
+  bool _hasUnreadAnnouncements = false;
+
   @override
   void initState() {
     super.initState();
+    DeltaSyncService.instance.revision.addListener(_handleSyncRevision);
+    _loadAnnouncements();
+    _loadUnreadAnnouncements();
+  }
+
+  @override
+  void dispose() {
+    DeltaSyncService.instance.revision.removeListener(_handleSyncRevision);
+    super.dispose();
+  }
+
+  void _handleSyncRevision() {
+    if (mounted) {
+      _loadAnnouncements();
+      _loadUnreadAnnouncements();
+    }
+  }
+
+  Future<void> _loadUnreadAnnouncements() async {
+    final unread = await DeltaSyncService.instance.hasUnreadAnnouncements();
+    if (mounted) setState(() => _hasUnreadAnnouncements = unread);
+  }
+
+  Future<void> _loadAnnouncements() async {
+    try {
+      final announcements = await DatabaseHelper.instance.getAnnouncements();
+      if (mounted) setState(() => _announcements = announcements);
+    } catch (error) {
+      if (mounted) AppFeedback.show('Hindi mabuksan ang mga anunsyo: $error');
+    }
   }
 
   void _showNotificationPanel(BuildContext context) {
+    unawaited(DeltaSyncService.instance.markAnnouncementsRead());
+    setState(() => _hasUnreadAnnouncements = false);
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -64,46 +104,38 @@ class _DictionaryBarState extends State<DictionaryBar> {
                 ],
               ),
               Divider(color: AppColors.darkBrown.withValues(alpha: 0.22)),
-              ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: Color(0x1F1D3557),
-                  foregroundColor: AppColors.sapphire,
-                  child: Icon(Icons.notifications),
-                ),
-                title: Text(
-                  'May bagong hamon ngayon!',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    color: AppColors.midnight,
-                    fontWeight: FontWeight.w600,
+              for (final announcement in _announcements)
+                ListTile(
+                  leading: const CircleAvatar(
+                    backgroundColor: Color(0x1F1D3557),
+                    foregroundColor: AppColors.sapphire,
+                    child: Icon(Icons.campaign_outlined),
+                  ),
+                  title: Text(
+                    announcement['title'] as String? ?? 'Anunsyo',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      color: AppColors.midnight,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    announcement['body'] as String? ?? '',
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: AppColors.mutedText),
                   ),
                 ),
-                subtitle: Text(
-                  'Kumpletuhin ang hamon sa salita ngayong araw.',
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: AppColors.mutedText),
-                ),
-                onTap: () {},
-              ),
-              ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: Color(0x1F1D3557),
-                  foregroundColor: AppColors.sapphire,
-                  child: Icon(Icons.star),
-                ),
-                title: Text(
-                  'May bago kang gantimpala!',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    color: AppColors.midnight,
-                    fontWeight: FontWeight.w600,
+              if (_announcements.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: Text(
+                    'Wala pang mga anunsyo.',
+                    style: Theme.of(context).textTheme.bodyMedium
+                        ?.copyWith(color: AppColors.mutedText),
                   ),
                 ),
-                subtitle: Text(
-                  'Tingnan ang pahina ng Pag-unlad.',
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: AppColors.mutedText),
-                ),
-                onTap: () {},
-              ),
               const SizedBox(height: 20),
             ],
           ),
@@ -358,7 +390,25 @@ class _DictionaryBarState extends State<DictionaryBar> {
       ),
       actions: [
         IconButton(
-          icon: const Icon(Icons.notifications_none),
+          icon: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              const Icon(Icons.notifications_none),
+              if (_hasUnreadAnnouncements)
+                Positioned(
+                  right: -2,
+                  top: -2,
+                  child: Container(
+                    width: 9,
+                    height: 9,
+                    decoration: const BoxDecoration(
+                      color: AppColors.crimson,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+            ],
+          ),
           onPressed: () => _showNotificationPanel(context),
         ),
       ],

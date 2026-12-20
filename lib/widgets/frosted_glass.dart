@@ -181,14 +181,19 @@ class MagneticRefreshIndicator extends StatelessWidget {
       backgroundColor: AppColors.sapphire,
       displacement: 56,
       triggerMode: RefreshIndicatorTriggerMode.onEdge,
-      notificationPredicate: (notification) =>
-          notification.metrics.axis == Axis.vertical,
+      notificationPredicate: (notification) => true,
       child: ScrollConfiguration(
         behavior: ScrollConfiguration.of(context).copyWith(
-          physics: const BouncingScrollPhysics(
-            parent: AlwaysScrollableScrollPhysics(),
+          dragDevices: const {
+            PointerDeviceKind.touch,
+            PointerDeviceKind.mouse,
+            PointerDeviceKind.stylus,
+            PointerDeviceKind.invertedStylus,
+          },
+          physics: const AlwaysScrollableScrollPhysics(
+            parent: BouncingScrollPhysics(),
           ),
-          overscroll: false,
+          overscroll: true,
         ),
         child: child,
       ),

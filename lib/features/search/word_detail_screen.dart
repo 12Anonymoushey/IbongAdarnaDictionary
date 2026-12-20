@@ -10,6 +10,7 @@ import '../pilak/pilak_service.dart';
 import '../../services/app_feedback.dart';
 import '../../services/speech_service.dart';
 import '../../widgets/adarna_image_background.dart';
+import '../../widgets/local_or_asset_image.dart';
 import '../../widgets/kabanata_card_border_painter.dart';
 import 'word_card.dart';
 
@@ -194,9 +195,17 @@ class _WordDetailScreenState extends State<WordDetailScreen>
     }
   }
 
-  Future<void> _speak(String text) async {
+  Future<void> _speak(
+    String text, {
+    String? localAudioPath,
+    String? audioUrl,
+  }) async {
     try {
-      await SpeechService.instance.speak(text);
+      await SpeechService.instance.speak(
+        text,
+        localAudioPath: localAudioPath,
+        audioUrl: audioUrl,
+      );
     } on SpeechException catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -282,8 +291,15 @@ class _WordDetailScreenState extends State<WordDetailScreen>
                                                   partOfSpeech: partOfSpeech,
                                                   definition: definition,
                                                   imagePath: imagePath,
-                                                  onSpeak: () =>
-                                                      _speak(pronunciation),
+                                                  onSpeak: () => _speak(
+                                                    pronunciation,
+                                                    localAudioPath:
+                                                        widget.word['local_audio_path']
+                                                            as String?,
+                                                    audioUrl:
+                                                        widget.word['audio_url']
+                                                            as String?,
+                                                  ),
                                                 ),
                                         ),
                                       ),
@@ -359,20 +375,22 @@ class _WordFrontFace extends StatelessWidget {
         const SizedBox(height: 18),
         ClipRRect(
           borderRadius: BorderRadius.circular(18),
-          child: SizedBox(
-            height: 170,
-            child: imagePath.isEmpty
-                ? _imageFallback()
-                : Image.asset(
-                    imagePath,
-                    fit: BoxFit.cover,
-                    cacheWidth:
-                        ((MediaQuery.sizeOf(context).width - 44) *
-                                MediaQuery.devicePixelRatioOf(context))
-                            .round(),
-                    errorBuilder: (context, error, stackTrace) =>
-                        _imageFallback(),
-                  ),
+          child: GestureDetector(
+            onTap: imagePath.isEmpty ? null : () => _showImageZoom(context),
+            child: SizedBox(
+              height: 170,
+              child: imagePath.isEmpty
+                  ? _imageFallback()
+                  : LocalOrAssetImage(
+                      path: imagePath,
+                      fit: BoxFit.cover,
+                      cacheWidth:
+                          ((MediaQuery.sizeOf(context).width - 44) *
+                                  MediaQuery.devicePixelRatioOf(context))
+                              .round(),
+                      errorBuilder: (_) => _imageFallback(),
+                    ),
+            ),
           ),
         ),
         const SizedBox(height: 18),
@@ -402,6 +420,65 @@ class _WordFrontFace extends StatelessWidget {
               : definition,
         ),
       ],
+    );
+  }
+
+  void _showImageZoom(BuildContext context) {
+    final screenSize = MediaQuery.sizeOf(context);
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      barrierColor: Colors.black87.withValues(alpha: 0.82),
+      transitionDuration: const Duration(milliseconds: 280),
+      pageBuilder: (dialogContext, animation, secondaryAnimation) => Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: EdgeInsets.zero,
+        child: SizedBox(
+          width: math.min(screenSize.width - 40, 900.0),
+          height: math.min(screenSize.height - 64, 700.0),
+          child: Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: AppColors.gold,
+              borderRadius: BorderRadius.circular(22),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x66000000),
+                  blurRadius: 28,
+                  offset: Offset(0, 12),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: ColoredBox(
+                color: AppColors.baconBeige,
+                child: InteractiveViewer(
+                  minScale: 1,
+                  maxScale: 4,
+                  child: LocalOrAssetImage(
+                    path: imagePath,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_) => _imageFallback(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      transitionBuilder: (context, animation, secondaryAnimation, child) {
+        final zoom = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutBack,
+        );
+        return FadeTransition(
+          opacity: animation,
+          child: ScaleTransition(scale: zoom, child: child),
+        );
+      },
     );
   }
 

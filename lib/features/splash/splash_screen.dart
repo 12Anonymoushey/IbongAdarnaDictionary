@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 
 import '/main.dart'; // Import MainNavScreen
 import '/app/themes/adarna_loading.dart';
+import '/services/delta_sync_service.dart';
+import '/services/sound_effects_service.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -13,13 +15,20 @@ class SplashScreen extends StatefulWidget {
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen> {
+class _SplashScreenState extends State<SplashScreen>
+    with SingleTickerProviderStateMixin {
   Timer? _navigationTimer;
+  late final AnimationController _dotsController;
   bool _backgroundPrecacheStarted = false;
 
   @override
   void initState() {
     super.initState();
+    unawaited(SoundEffectsService.instance.playLogoAnimation());
+    _dotsController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 960),
+    )..repeat();
     _navigationTimer = Timer(const Duration(seconds: 3), _navigateToHome);
   }
 
@@ -35,16 +44,19 @@ class _SplashScreenState extends State<SplashScreen> {
 
   void _navigateToHome() {
     if (!mounted) return;
+    DeltaSyncService.instance.enableBlockingOverlay();
 
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(builder: (context) => const MainNavScreen()),
     );
+    unawaited(SoundEffectsService.instance.startBackgroundMusic());
   }
 
   @override
   void dispose() {
     _navigationTimer?.cancel();
+    _dotsController.dispose();
     super.dispose();
   }
 
@@ -124,11 +136,11 @@ class _SplashScreenState extends State<SplashScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        _buildDot(),
+                        _buildDot(0),
                         const SizedBox(width: 8),
-                        _buildDot(),
+                        _buildDot(1),
                         const SizedBox(width: 8),
-                        _buildDot(),
+                        _buildDot(2),
                       ],
                     ),
                   ],
@@ -141,14 +153,27 @@ class _SplashScreenState extends State<SplashScreen> {
     );
   }
 
-  Widget _buildDot() {
-    return Container(
-      width: 10,
-      height: 10,
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.primary,
-        shape: BoxShape.circle,
+  Widget _buildDot(int index) {
+    return AnimatedBuilder(
+      animation: _dotsController,
+      child: Container(
+        width: 10,
+        height: 10,
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.primary,
+          shape: BoxShape.circle,
+        ),
       ),
+      builder: (context, child) {
+        final phase = (_dotsController.value - index * 0.2 + 1) % 1;
+        final bounce = phase < 0.5
+            ? Curves.easeOut.transform(phase * 2)
+            : Curves.easeIn.transform((1 - phase) * 2);
+        return Transform.translate(
+          offset: Offset(0, -8 * bounce),
+          child: Transform.scale(scale: 1 + bounce * 0.12, child: child),
+        );
+      },
     );
   }
 }

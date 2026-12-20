@@ -15,6 +15,7 @@ import '../kabanata/mga_kabanata_screen.dart' show KabanataWordsScreen;
 import '../pilak/pilak_service.dart';
 import '../search/search_screen.dart';
 import '../search/word_detail_screen.dart';
+import '../../services/delta_sync_service.dart';
 import '../../widgets/frosted_glass.dart';
 import '../../widgets/dictionary_bar.dart';
 import '../../widgets/chapter_section_header.dart';
@@ -41,6 +42,7 @@ class _HomeScreenState extends State<HomeScreen> {
     viewportFraction: 0.9,
   );
   late Future<Map<String, Object?>?> _wordOfDay;
+  late List<Kabanata> _allChapters;
   late List<Kabanata> _recommendedChapters;
   late DateTime _recommendationDate;
   Timer? _recommendationAutoAdvance;
@@ -54,7 +56,10 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _recommendationDate = DateTime.now();
+    _allChapters = kabanataList;
     _recommendedChapters = _chaptersForDate(_recommendationDate);
+    DeltaSyncService.instance.revision.addListener(_handleSyncRevision);
+    unawaited(_loadChapters());
     _wordOfDay = DatabaseHelper.instance.getWordOfTheDay();
     _recommendationAutoAdvance = Timer.periodic(const Duration(seconds: 7), (
       _,
@@ -76,12 +81,37 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    DeltaSyncService.instance.revision.removeListener(_handleSyncRevision);
     _recommendationAutoAdvance?.cancel();
     _dailyRecommendationReset?.cancel();
     _recommendationPageController.dispose();
     _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _handleSyncRevision() {
+    if (mounted) unawaited(_loadChapters());
+  }
+
+  Future<void> _loadChapters() async {
+    final rows = await DatabaseHelper.instance.getChapters();
+    if (!mounted) return;
+    final chapters = rows.isEmpty ? kabanataList : _mergeSyncedChapters(rows);
+    setState(() {
+      _allChapters = chapters;
+      _recommendedChapters = _chaptersForDate(_recommendationDate);
+    });
+  }
+
+  List<Kabanata> _mergeSyncedChapters(List<Map<String, Object?>> rows) {
+    final synced = rows.map(Kabanata.fromMap).toList();
+    final numbers = synced.map((chapter) => chapter.number).toSet();
+    synced.addAll(
+      kabanataList.where((chapter) => !numbers.contains(chapter.number)),
+    );
+    synced.sort((a, b) => a.number.compareTo(b.number));
+    return synced;
   }
 
   void _openSearch(String query) {
@@ -93,8 +123,19 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> _refresh() async {
+    await DeltaSyncService.instance.syncFromPull();
+    setState(() {
+      _wordOfDay = DatabaseHelper.instance.getWordOfTheDay();
+      _recommendationDate = DateTime.now();
+      _recommendedChapters = _chaptersForDate(_recommendationDate);
+      _recommendationPage = 0;
+    });
+    await _wordOfDay;
+  }
+
   List<Kabanata> _chaptersForDate(DateTime date) {
-    final chapters = List<Kabanata>.of(kabanataList)
+    final chapters = List<Kabanata>.of(_allChapters)
       ..shuffle(math.Random(2026));
     final dayNumber = DateTime.utc(
       date.year,
@@ -231,7 +272,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         child: _WordOfDayPopupContent(
                           word: word,
-                          onListen: () => _speak(word['term'] as String? ?? ''),
+                          onListen: () => _speak(
+                            word['term'] as String? ?? '',
+                            localAudioPath: word['local_audio_path'] as String?,
+                            audioUrl: word['audio_url'] as String?,
+                          ),
                           onOpenWord: () {
                             Navigator.of(dialogContext).pop();
                             unawaited(_openWord(word));
@@ -271,13 +316,25 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!speakAutomatically || !mounted) return;
     final word = await _wordOfDay;
     if (word != null && mounted) {
-      await _speak(word['term'] as String? ?? '');
+      await _speak(
+        word['term'] as String? ?? '',
+        localAudioPath: word['local_audio_path'] as String?,
+        audioUrl: word['audio_url'] as String?,
+      );
     }
   }
 
-  Future<void> _speak(String text) async {
+  Future<void> _speak(
+    String text, {
+    String? localAudioPath,
+    String? audioUrl,
+  }) async {
     try {
-      await SpeechService.instance.speak(text);
+      await SpeechService.instance.speak(
+        text,
+        localAudioPath: localAudioPath,
+        audioUrl: audioUrl,
+      );
     } on SpeechException catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -501,41 +558,45 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 760),
-                child: CustomScrollView(
-                  controller: _scrollController,
-                  slivers: [
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 80, 16, 16),
-                      sliver: SliverToBoxAdapter(
-                        child: Hero(
-                          tag: 'tala_search_bar',
-                          child: Material(
-                            type: MaterialType.transparency,
-                            child: CustomPaint(
-                              foregroundPainter: KabanataCardBorderPainter(),
-                              child: FrostedGlassSearchField(
-                                child: TextField(
-                                  controller: _searchController,
-                                  readOnly: true,
-                                  onTap: () =>
-                                      _openSearch(_searchController.text),
-                                  textInputAction: TextInputAction.search,
-                                  onSubmitted: _openSearch,
-                                  decoration: InputDecoration(
-                                    hint: RotatingSearchHint(
-                                      controller: _searchController,
+                child: MagneticRefreshIndicator(
+                  onRefresh: _refresh,
+                  child: CustomScrollView(
+                    controller: _scrollController,
+                    slivers: [
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(16, 80, 16, 16),
+                        sliver: SliverToBoxAdapter(
+                          child: Hero(
+                            tag: 'tala_search_bar',
+                            child: Material(
+                              type: MaterialType.transparency,
+                              child: CustomPaint(
+                                foregroundPainter: KabanataCardBorderPainter(),
+                                child: FrostedGlassSearchField(
+                                  child: TextField(
+                                    controller: _searchController,
+                                    readOnly: true,
+                                    onTap: () =>
+                                        _openSearch(_searchController.text),
+                                    textInputAction: TextInputAction.search,
+                                    onSubmitted: _openSearch,
+                                    decoration: InputDecoration(
+                                      hint: RotatingSearchHint(
+                                        controller: _searchController,
+                                      ),
+                                      prefixIcon: const Icon(Icons.search),
+                                      suffixIcon: AnimatedSearchTrailingIcon(
+                                        controller: _searchController,
+                                        onSearch: () =>
+                                            _openSearch(_searchController.text),
+                                        onClear: () =>
+                                            _searchController.clear(),
+                                      ),
+                                      border: InputBorder.none,
+                                      focusedBorder: InputBorder.none,
+                                      filled: false,
+                                      fillColor: Colors.transparent,
                                     ),
-                                    prefixIcon: const Icon(Icons.search),
-                                    suffixIcon: AnimatedSearchTrailingIcon(
-                                      controller: _searchController,
-                                      onSearch: () =>
-                                          _openSearch(_searchController.text),
-                                      onClear: () => _searchController.clear(),
-                                    ),
-                                    border: InputBorder.none,
-                                    focusedBorder: InputBorder.none,
-                                    filled: false,
-                                    fillColor: Colors.transparent,
                                   ),
                                 ),
                               ),
@@ -543,91 +604,93 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                       ),
-                    ),
-                    SliverToBoxAdapter(
-                      child: FrostedGoldSurface(
-                        borderRadius: BorderRadius.zero,
-                        child: SizedBox(
-                          width: double.infinity,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 8,
-                            ),
-                            child: Text(
-                              'Iminumungkahing pag-aaral',
-                              style: Theme.of(context).textTheme.headlineSmall
-                                  ?.copyWith(
-                                    color: AppColors.sapphire,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                      sliver: SliverToBoxAdapter(
-                        child: SizedBox(
-                          height: 420,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onHorizontalDragStart: _startRecommendationSwipe,
-                            onHorizontalDragUpdate: _updateRecommendationSwipe,
-                            onHorizontalDragEnd: _endRecommendationSwipe,
-                            child: PageView.builder(
-                              controller: _recommendationPageController,
-                              physics: const NeverScrollableScrollPhysics(),
-                              pageSnapping: true,
-                              onPageChanged: (page) =>
-                                  _recommendationPage = page,
-                              itemBuilder: (context, index) {
-                                final chapter =
-                                    _recommendedChapters[index %
-                                        _recommendedChapters.length];
-                                return _buildRecommendedChapterCard(
-                                  context,
-                                  chapter,
-                                );
-                              },
+                      SliverToBoxAdapter(
+                        child: FrostedGoldSurface(
+                          borderRadius: BorderRadius.zero,
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 8,
+                              ),
+                              child: Text(
+                                'Iminumungkahing pag-aaral',
+                                style: Theme.of(context).textTheme.headlineSmall
+                                    ?.copyWith(
+                                      color: AppColors.sapphire,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                    SliverPersistentHeader(
-                      pinned: true,
-                      floating: true,
-                      delegate: const ChapterSectionHeaderDelegate(
-                        title: 'Mga Kabanata',
-                        subtitle: 'Pumili ng kabanata upang tuklasin ang mga salita nito.',
-                      ),
-                    ),
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                      sliver: SliverGrid.builder(
-                        itemCount: kabanataList.length,
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 2,
-                          crossAxisSpacing: 12,
-                          mainAxisSpacing: 12,
-                          childAspectRatio:
-                              MediaQuery.sizeOf(context).width < 360
-                              ? 0.62
-                              : 0.66,
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                        sliver: SliverToBoxAdapter(
+                          child: SizedBox(
+                            height: 420,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onHorizontalDragStart: _startRecommendationSwipe,
+                              onHorizontalDragUpdate:
+                                  _updateRecommendationSwipe,
+                              onHorizontalDragEnd: _endRecommendationSwipe,
+                              child: PageView.builder(
+                                controller: _recommendationPageController,
+                                physics: const NeverScrollableScrollPhysics(),
+                                pageSnapping: true,
+                                onPageChanged: (page) =>
+                                    _recommendationPage = page,
+                                itemBuilder: (context, index) {
+                                  final chapter =
+                                      _recommendedChapters[index %
+                                          _recommendedChapters.length];
+                                  return _buildRecommendedChapterCard(
+                                    context,
+                                    chapter,
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
                         ),
-                        itemBuilder: (context, index) {
-                          return StaggeredCardEntrance(
-                            key: ValueKey<int>(index),
-                            index: index % 6,
-                            child: _buildKabanataCard(kabanataList[index]),
-                          );
-                        },
                       ),
-                    ),
-                    const SliverToBoxAdapter(child: SizedBox(height: 16)),
-                  ],
+                      SliverPersistentHeader(
+                        pinned: true,
+                        floating: true,
+                        delegate: const ChapterSectionHeaderDelegate(
+                          title: 'Mga Kabanata',
+                          subtitle: 'Pumili ng kabanata upang tuklasin ang mga salita nito.',
+                        ),
+                      ),
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                        sliver: SliverGrid.builder(
+                          itemCount: _allChapters.length,
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 2,
+                                crossAxisSpacing: 12,
+                                mainAxisSpacing: 12,
+                                childAspectRatio:
+                                    MediaQuery.sizeOf(context).width < 360
+                                    ? 0.62
+                                    : 0.66,
+                              ),
+                          itemBuilder: (context, index) {
+                            return StaggeredCardEntrance(
+                              key: ValueKey<int>(index),
+                              index: index % 6,
+                              child: _buildKabanataCard(_allChapters[index]),
+                            );
+                          },
+                        ),
+                      ),
+                      const SliverToBoxAdapter(child: SizedBox(height: 16)),
+                    ],
+                  ),
                 ),
               ),
             ),

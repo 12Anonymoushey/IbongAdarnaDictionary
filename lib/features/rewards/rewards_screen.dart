@@ -11,6 +11,7 @@ import '../../widgets/staggered_card_entrance.dart';
 import '../pilak/pilak_marketplace_screen.dart';
 import '../pilak/pilak_service.dart';
 import '../../services/app_feedback.dart';
+import '../../services/delta_sync_service.dart';
 
 const _marketplaceIconHeroTag = 'rewards_marketplace_icon';
 
@@ -48,6 +49,7 @@ class _RewardsScreenState extends State<RewardsScreen> {
   }
 
   Future<void> _refresh() async {
+    await DeltaSyncService.instance.syncFromPull();
     setState(_reload);
     try {
       await Future.wait<void>([

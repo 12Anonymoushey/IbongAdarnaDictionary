@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app/themes/app_colors.dart';
 import '../features/kabanata/kabanata_data.dart';
+import 'local_or_asset_image.dart';
 
 class KabanataCardContent extends StatelessWidget {
   const KabanataCardContent({super.key, required this.kabanata});
@@ -15,8 +16,8 @@ class KabanataCardContent extends StatelessWidget {
       children: [
         AspectRatio(
           aspectRatio: 1,
-          child: Image.asset(
-            kabanata.imagePath,
+          child: LocalOrAssetImage(
+            path: kabanata.imagePath,
             fit: BoxFit.cover,
             alignment: kabanata.number % 3 == 1
                 ? Alignment.topCenter
@@ -26,7 +27,7 @@ class KabanataCardContent extends StatelessWidget {
                         MediaQuery.devicePixelRatioOf(context) /
                         2)
                     .round(),
-            errorBuilder: (context, error, stackTrace) => const ColoredBox(
+            errorBuilder: (_) => const ColoredBox(
               color: Color(0xFFE5E7EB),
               child: Icon(Icons.menu_book_outlined, size: 48),
             ),

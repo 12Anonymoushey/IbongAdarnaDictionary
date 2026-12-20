@@ -3,19 +3,32 @@ class Kabanata {
     required this.number,
     required this.title,
     required this.description,
+    this.imagePathOverride,
   });
 
   final int number;
   final String title;
   final String description;
+  final String? imagePathOverride;
 
   String get label => 'Kabanata $number: $title';
 
-  String get imagePath => switch (number % 3) {
-    0 => 'assets/images/ibong_adarna.png',
-    1 => 'assets/images/adarna.png',
-    _ => 'assets/images/piedras_platas.png',
-  };
+  String get imagePath =>
+      imagePathOverride ??
+      switch (number % 3) {
+        0 => 'assets/images/ibong_adarna.png',
+        1 => 'assets/images/adarna.png',
+        _ => 'assets/images/piedras_platas.png',
+      };
+
+  factory Kabanata.fromMap(Map<String, Object?> row) => Kabanata(
+    number: row['number'] as int,
+    title: row['title'] as String,
+    description: row['description'] as String,
+    imagePathOverride: (row['image_path'] as String?)?.trim().isNotEmpty == true
+        ? row['image_path'] as String
+        : null,
+  );
 }
 
 const kabanataList = <Kabanata>[

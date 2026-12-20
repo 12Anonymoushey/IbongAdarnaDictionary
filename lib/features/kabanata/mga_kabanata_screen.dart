@@ -9,6 +9,7 @@ import '../growth/analytics_service.dart';
 import '../pilak/pilak_service.dart';
 import '../search/word_card.dart';
 import '../../services/app_feedback.dart';
+import '../../services/delta_sync_service.dart';
 import '../../widgets/adarna_image_background.dart';
 import '../../widgets/chapter_section_header.dart';
 import '../../widgets/frosted_glass.dart';
@@ -28,17 +29,40 @@ class MgaKabanataScreen extends StatefulWidget {
 
 class _MgaKabanataScreenState extends State<MgaKabanataScreen> {
   final ScrollController _scrollController = ScrollController();
+  late Future<List<Kabanata>> _chapters;
 
   @override
   void initState() {
     super.initState();
+    DeltaSyncService.instance.revision.addListener(_handleSyncRevision);
+    _chapters = _loadChapters();
     _warnAboutAdarnaHearts();
+  }
+
+  Future<List<Kabanata>> _loadChapters() async {
+    final rows = await DatabaseHelper.instance.getChapters();
+    if (rows.isEmpty) return kabanataList;
+    final synced = rows.map(Kabanata.fromMap).toList();
+    if (synced.length < kabanataList.length) {
+      final numbers = synced.map((chapter) => chapter.number).toSet();
+      synced.addAll(
+        kabanataList.where((chapter) => !numbers.contains(chapter.number)),
+      );
+      synced.sort((a, b) => a.number.compareTo(b.number));
+    }
+    return synced;
   }
 
   @override
   void dispose() {
+    DeltaSyncService.instance.revision.removeListener(_handleSyncRevision);
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _handleSyncRevision() {
+    if (!mounted) return;
+    setState(() => _chapters = _loadChapters());
   }
 
   Future<void> _warnAboutAdarnaHearts() async {
@@ -115,42 +139,48 @@ class _MgaKabanataScreenState extends State<MgaKabanataScreen> {
             ),
           ),
         ),
-        CustomScrollView(
-          controller: _scrollController,
-          slivers: [
-            const SliverPersistentHeader(
-              pinned: true,
-              delegate: ChapterSectionHeaderDelegate(
-                title: 'Mga Kabanata',
-                subtitle:
-                    'Piliin ang kabanata upang makita ang mga salita nito.',
-              ),
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.all(12),
-              sliver: SliverGrid.builder(
-                itemCount: kabanataList.length,
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  crossAxisSpacing: 12,
-                  mainAxisSpacing: 12,
-                  childAspectRatio: MediaQuery.sizeOf(context).width < 360
-                      ? 0.62
-                      : 0.66,
+        FutureBuilder<List<Kabanata>>(
+          future: _chapters,
+          builder: (context, snapshot) {
+            final chapters = snapshot.data ?? kabanataList;
+            return CustomScrollView(
+              controller: _scrollController,
+              slivers: [
+                const SliverPersistentHeader(
+                  pinned: true,
+                  delegate: ChapterSectionHeaderDelegate(
+                    title: 'Mga Kabanata',
+                    subtitle:
+                        'Piliin ang kabanata upang makita ang mga salita nito.',
+                  ),
                 ),
-                itemBuilder: (context, index) {
-                  final card = _buildChapterCard(kabanataList[index]);
-                  return index < 6
-                      ? StaggeredCardEntrance(
-                          key: ValueKey<int>(index),
-                          index: index,
-                          child: card,
-                        )
-                      : card;
-                },
-              ),
-            ),
-          ],
+                SliverPadding(
+                  padding: const EdgeInsets.all(12),
+                  sliver: SliverGrid.builder(
+                    itemCount: chapters.length,
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      crossAxisSpacing: 12,
+                      mainAxisSpacing: 12,
+                      childAspectRatio: MediaQuery.sizeOf(context).width < 360
+                          ? 0.62
+                          : 0.66,
+                    ),
+                    itemBuilder: (context, index) {
+                      final card = _buildChapterCard(chapters[index]);
+                      return index < 6
+                          ? StaggeredCardEntrance(
+                              key: ValueKey<int>(index),
+                              index: index,
+                              child: card,
+                            )
+                          : card;
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ],
     );

@@ -11,6 +11,7 @@ import '../../services/app_feedback.dart';
 import '../../widgets/adarna_image_background.dart';
 import '../../widgets/frosted_dropdown_menu.dart';
 import '../../widgets/frosted_glass.dart';
+import '../../widgets/local_or_asset_image.dart';
 import '../../widgets/pilak_icon.dart';
 import '../kabanata/kabanata_data.dart';
 import '../pilak/pilak_service.dart';
@@ -156,7 +157,7 @@ class _QuizSetupScreenState extends State<QuizSetupScreen> {
     setState(() {
       if (_source == QuizWordSource.chooseWords) {
         final count = int.tryParse(_countController.text.trim());
-        if (_wizardStep == 1 && step == 2) {
+        if (_wizardStep == 2 && step == 3) {
           if (_wordCountWhenPickerOpened != null &&
               count != _wordCountWhenPickerOpened &&
               _selectedWordIds.isNotEmpty) {
@@ -481,7 +482,7 @@ class _QuizSetupScreenState extends State<QuizSetupScreen> {
                 children: [
                   Expanded(
                     child: OutlinedButton(
-                      onPressed: () => _goToStep(0),
+                      onPressed: () => _goToStep(1),
                       style: _secondaryWizardButtonStyle(),
                       child: const Text('Bumalik'),
                     ),
@@ -516,8 +517,14 @@ class _QuizSetupScreenState extends State<QuizSetupScreen> {
             ? null
             : 'Maglagay ng pangalan para sa pagsusulit.';
       });
-      final canContinue =
-          nameIsValid && (_formKey.currentState?.validate() ?? false);
+      final canContinue = nameIsValid;
+      if (canContinue) {
+        setState(() => _nameError = null);
+      }
+      return canContinue;
+    }
+    if (_wizardStep == 1) {
+      final canContinue = _formKey.currentState?.validate() ?? false;
       if (canContinue &&
           (_source == QuizWordSource.chooseWords ||
               _source == QuizWordSource.randomWords) &&
@@ -529,11 +536,11 @@ class _QuizSetupScreenState extends State<QuizSetupScreen> {
       }
       return canContinue;
     }
-    if (_source == QuizWordSource.chooseWords && _wizardStep == 1) {
+    if (_source == QuizWordSource.chooseWords && _wizardStep == 2) {
       return _canChooseWordCount(words.length);
     }
-    if ((_source == QuizWordSource.chooseWords && _wizardStep == 2) ||
-        (_source != QuizWordSource.chooseWords && _wizardStep == 1)) {
+    if ((_source == QuizWordSource.chooseWords && _wizardStep == 3) ||
+        (_source != QuizWordSource.chooseWords && _wizardStep == 2)) {
       final questions = _createQuestions(words);
       if (questions == null) return false;
       _reviewQuestionCount = questions.length;
@@ -765,38 +772,42 @@ class _QuizSetupScreenState extends State<QuizSetupScreen> {
       : 'Idagdag ang mga salita at kahulugang nais mong pag-aralan.';
 
   bool get _isReviewStep =>
-      _wizardStep == (_source == QuizWordSource.chooseWords ? 3 : 2);
+      _wizardStep == (_source == QuizWordSource.chooseWords ? 4 : 3);
 
   String get _wizardStepTitle {
-    if (_wizardStep == 0) return 'Hakbang 1: Pangalan at paraan';
-    if (_source == QuizWordSource.randomWords && _wizardStep == 1) {
-      return 'Hakbang 2: Itakda ang bilang ng salita';
+    if (_wizardStep == 0) return 'Hakbang 1: Pangalan ng gawain';
+    if (_wizardStep == 1) return 'Hakbang 2: Paraan ng gawain';
+    if (_source == QuizWordSource.randomWords && _wizardStep == 2) {
+      return 'Hakbang 3: Itakda ang bilang ng salita';
     }
     if (_source == QuizWordSource.chooseWords) {
       return switch (_wizardStep) {
-        1 => 'Hakbang 2: Itakda ang bilang ng salita',
-        2 => 'Hakbang 3: Maghanap sa talahuluganan',
-        _ => 'Hakbang 4: Pangkalahatang pagsusuri',
+        2 => 'Hakbang 3: Itakda ang bilang ng salita',
+        3 => 'Hakbang 4: Maghanap sa talahuluganan',
+        _ => 'Hakbang 5: Pangkalahatang pagsusuri',
       };
     }
-    if (_wizardStep == 1) {
-      return 'Hakbang 2: ${quizWordSourceLabelFromValue(_source.name)}';
+    if (_wizardStep == 2) {
+      return 'Hakbang 3: ${quizWordSourceLabelFromValue(_source.name)}';
     }
-    return 'Hakbang 3: Pangkalahatang pagsusuri';
+    return 'Hakbang 4: Pangkalahatang pagsusuri';
   }
 
   String get _wizardStepDescription {
     if (_wizardStep == 0) {
-      return 'Bigyan ng pangalan ang pagsusulit, pagkatapos piliin kung paano '
-          'bubuuin ang mga salita at tanong.';
-    }
-    if (_source == QuizWordSource.chooseWords && _wizardStep == 1) {
-      return 'Piliin kung ilang salita ang gusto mong isama sa pagsusulit.';
-    }
-    if (_source == QuizWordSource.chooseWords && _wizardStep == 2) {
-      return 'Maghanap sa talahuluganan at piliin ang itinakdang dami ng salita.';
+      return 'Bigyan ng natatanging pangalan ang gawain para madali mo itong '
+          'makilala sa mga card.';
     }
     if (_wizardStep == 1) {
+      return 'Piliin kung paano bubuuin ang mga salita at tanong.';
+    }
+    if (_source == QuizWordSource.chooseWords && _wizardStep == 2) {
+      return 'Piliin kung ilang salita ang gusto mong isama sa pagsusulit.';
+    }
+    if (_source == QuizWordSource.chooseWords && _wizardStep == 3) {
+      return 'Maghanap sa talahuluganan at piliin ang itinakdang dami ng salita.';
+    }
+    if (_wizardStep == 2) {
       return switch (_source) {
         QuizWordSource.freestyle => _freestyleDescription,
         QuizWordSource.chooseWords => '',
@@ -862,6 +873,19 @@ class _QuizSetupScreenState extends State<QuizSetupScreen> {
   Widget _buildWizardStep(List<Map<String, Object?>> words) {
     if (_wizardStep == 0) {
       return _buildCenteredStepContent([
+        _buildQuizNameField(),
+        const SizedBox(height: 18),
+        FilledButton(
+          onPressed: () {
+            if (_canContinue(words)) _goToStep(1);
+          },
+          child: const Text('Magpatuloy'),
+        ),
+      ]);
+    }
+
+    if (_wizardStep == 1) {
+      return _buildCenteredStepContent([
         for (final source in QuizWordSource.values.where(
           (source) =>
               source != QuizWordSource.kabanataQuiz ||
@@ -875,31 +899,31 @@ class _QuizSetupScreenState extends State<QuizSetupScreen> {
         const SizedBox(height: 18),
         FilledButton(
           onPressed: () {
-            if (_canContinue(words)) _goToStep(1);
+            if (_canContinue(words)) _goToStep(2);
           },
           child: const Text('Magpatuloy'),
         ),
       ]);
     }
 
-    if (_source == QuizWordSource.chooseWords && _wizardStep == 1) {
-      return _buildItemCountStep(words.length, onContinue: () => _goToStep(2));
+    if (_source == QuizWordSource.chooseWords && _wizardStep == 2) {
+      return _buildItemCountStep(words.length, onContinue: () => _goToStep(3));
     }
 
-    if (_source == QuizWordSource.randomWords && _wizardStep == 1) {
+    if (_source == QuizWordSource.randomWords && _wizardStep == 2) {
       return _buildItemCountStep(
         words.length,
         onContinue: () {
-          if (_canContinue(words)) _goToStep(2);
+          if (_canContinue(words)) _goToStep(3);
         },
       );
     }
 
-    if (_source == QuizWordSource.chooseWords && _wizardStep == 2) {
+    if (_source == QuizWordSource.chooseWords && _wizardStep == 3) {
       return _buildWordSelectionStep(words);
     }
 
-    if (_wizardStep == 1) {
+    if (_wizardStep == 2) {
       return _buildCenteredStepContent([
         if (_source == QuizWordSource.freestyle)
           _buildFreestyleEditor()
@@ -912,7 +936,7 @@ class _QuizSetupScreenState extends State<QuizSetupScreen> {
           children: [
             Expanded(
               child: OutlinedButton(
-                onPressed: () => _goToStep(0),
+                onPressed: () => _goToStep(1),
                 style: _secondaryWizardButtonStyle(),
                 child: const Text('Bumalik'),
               ),
@@ -921,7 +945,7 @@ class _QuizSetupScreenState extends State<QuizSetupScreen> {
             Expanded(
               child: FilledButton(
                 onPressed: () {
-                  if (_canContinue(words)) _goToStep(2);
+                  if (_canContinue(words)) _goToStep(3);
                 },
                 child: const Text('Suriin'),
               ),
@@ -951,7 +975,7 @@ class _QuizSetupScreenState extends State<QuizSetupScreen> {
       const SizedBox(height: 8),
       OutlinedButton(
         onPressed: () =>
-            _goToStep(_source == QuizWordSource.chooseWords ? 2 : 1),
+            _goToStep(_source == QuizWordSource.chooseWords ? 3 : 2),
         style: _secondaryWizardButtonStyle(),
         child: const Text('Bumalik sa mga aytem'),
       ),
@@ -2239,11 +2263,10 @@ class _QuizPlayScreenState extends State<QuizPlayScreen>
                       color: AppColors.sapphire,
                     ),
                   )
-                : Image.asset(
-                    _currentImagePath!,
-                    width: double.infinity,
+                : LocalOrAssetImage(
+                    path: _currentImagePath!,
                     fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => Container(
+                    errorBuilder: (_) => Container(
                       color: AppColors.baconBeige,
                       alignment: Alignment.center,
                       child: const Icon(

@@ -148,4 +148,42 @@ void main() {
     );
     expect(activity['quiz_origin'], 'admin');
   });
+
+  test('creates delta-sync columns and announcements table', () async {
+    final database = DatabaseHelper.instance;
+    final db = await database.database;
+    final wordColumns = (await db.rawQuery('PRAGMA table_info(words)'))
+        .map((row) => row['name'])
+        .toSet();
+    final draftColumns = (await db.rawQuery('PRAGMA table_info(quiz_drafts)'))
+        .map((row) => row['name'])
+        .toSet();
+    final announcementColumns = (await db.rawQuery(
+      'PRAGMA table_info(announcements)',
+    )).map((row) => row['name']).toSet();
+
+    expect(
+      wordColumns,
+      containsAll([
+        'image_url',
+        'audio_url',
+        'local_audio_path',
+        'updated_at',
+        'is_deleted',
+      ]),
+    );
+    expect(draftColumns, containsAll(['updated_at', 'is_deleted']));
+    expect(
+      announcementColumns,
+      containsAll([
+        'id',
+        'title',
+        'body',
+        'type',
+        'created_at',
+        'updated_at',
+        'is_deleted',
+      ]),
+    );
+  });
 }

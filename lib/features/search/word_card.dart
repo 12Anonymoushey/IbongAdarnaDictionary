@@ -7,6 +7,7 @@ import '../../app/themes/app_colors.dart';
 import '../../data/database_helper.dart';
 import '../../services/app_feedback.dart';
 import '../../widgets/kabanata_card_border_painter.dart';
+import '../../widgets/local_or_asset_image.dart';
 import '../../widgets/press_scale.dart';
 import 'word_detail_screen.dart';
 
@@ -118,8 +119,8 @@ class _WordCardState extends State<WordCard> {
                         height: double.infinity,
                         child: imagePath == null || imagePath.isEmpty
                             ? _imageFallback()
-                            : Image.asset(
-                                imagePath,
+                            : LocalOrAssetImage(
+                                path: imagePath,
                                 fit: BoxFit.cover,
                                 cacheWidth:
                                     (116 *
@@ -127,8 +128,7 @@ class _WordCardState extends State<WordCard> {
                                               context,
                                             ))
                                         .round(),
-                                errorBuilder: (context, error, stackTrace) =>
-                                    _imageFallback(),
+                                errorBuilder: (_) => _imageFallback(),
                               ),
                       ),
                       Expanded(

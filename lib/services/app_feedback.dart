@@ -4,6 +4,9 @@ class AppFeedback {
   AppFeedback._();
 
   static final scaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
+  static const pilakRewardSnackBarKey = ValueKey<String>(
+    'pilak-reward-snackbar',
+  );
 
   static void show(String message) {
     ScaffoldMessengerState? messenger;
@@ -16,6 +19,18 @@ class AppFeedback {
     messenger.showSnackBar(
       SnackBar(
         content: Text(message),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  static void showPilakReward(String message) {
+    final messenger = scaffoldMessengerKey.currentState;
+    if (messenger == null || message.trim().isEmpty) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(message, key: pilakRewardSnackBarKey),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 3),
       ),

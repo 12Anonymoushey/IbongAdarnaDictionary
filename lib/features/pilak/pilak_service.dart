@@ -685,7 +685,9 @@ class PilakService extends ChangeNotifier {
       }
       notifyListeners();
       if (reward > 0) {
-        AppFeedback.show('Nakuha mo ang $reward Pilak mula sa pagbabasa.');
+        AppFeedback.showPilakReward(
+          'Nakuha mo ang $reward Pilak mula sa pagbabasa.',
+        );
       }
       return reward;
     });
@@ -774,7 +776,9 @@ class PilakService extends ChangeNotifier {
         'reading' => 'pagbabasa',
         _ => category,
       };
-      AppFeedback.show('Nakuha mo ang $amount Pilak mula sa $source.');
+      AppFeedback.showPilakReward(
+        'Nakuha mo ang $amount Pilak mula sa $source.',
+      );
     }
   }
 
